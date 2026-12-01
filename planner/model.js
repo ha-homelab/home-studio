@@ -70,6 +70,26 @@ export function nearestOpeningOffset(wall, openings, width, preferred, snapped) 
   }
   return nearest;
 }
+// Door leaves are a plan convention, not measured geometry: the hinge sits on
+// one edge of the opening, and the leaf opens toward one side of the wall.
+// Absent settings keep the original drawing: hinged at the first edge, opening
+// toward the wall's left side when walking from its start to its end.
+export const DOOR_SWING = Object.freeze({ hinges: ['start', 'end'], sides: ['left', 'right'] });
+export function doorSwing(opening) {
+  const swing = opening && typeof opening === 'object' ? opening.swing : null;
+  return { hinge: swing?.hinge === 'end' ? 'end' : 'start', side: swing?.side === 'right' ? 'right' : 'left' };
+}
+export function doorSwingGeometry(wall, opening) {
+  const len = distance(wall.start, wall.end);
+  if (!(len > 0) || !(opening?.width_m > 0)) return null;
+  const ux = (wall.end[0] - wall.start[0]) / len, uz = (wall.end[1] - wall.start[1]) / len;
+  const start = [wall.start[0] + ux * opening.offset_m, wall.start[1] + uz * opening.offset_m];
+  const end = [start[0] + ux * opening.width_m, start[1] + uz * opening.width_m];
+  const { hinge, side } = doorSwing(opening);
+  const pivot = hinge === 'end' ? end : start, free = hinge === 'end' ? start : end;
+  const px = side === 'right' ? uz : -uz, pz = side === 'right' ? -ux : ux;
+  return { start, end, pivot, free, tip: [pivot[0] + px * opening.width_m, pivot[1] + pz * opening.width_m], hinge, side };
+}
 export function nextId(floor, prefix) {
   const ids = new Set(['rooms', 'walls', 'openings', 'items'].flatMap(key => floor[key].map(item => item.id)));
   let i = 1; while (ids.has(`${prefix}_${i}`)) i++;
@@ -174,7 +194,7 @@ export function validateProject(project, { complete = false } = {}) {
       if (properCross(a.start, a.end, b.start, b.end)) fail(`Walls ${a.id} and ${b.id} cross. Split a wall at the junction first.`, 'Walls {first} and {second} cross. Split a wall at the junction first.', { first: a.id, second: b.id });
     }
     for (const o of f.openings) {
-      fields(o, ['id', 'wall_id', 'type', 'offset_m', 'width_m', 'sill_m', 'head_m'], 'Opening'); id(o.wall_id, ID, 'Opening wall');
+      fields(o, ['id', 'wall_id', 'type', 'offset_m', 'width_m', 'sill_m', 'head_m'], 'Opening', ['swing']); id(o.wall_id, ID, 'Opening wall');
       const w = f.walls.find(w => w.id === o.wall_id); if (!w) fail(`${o.id}: referenced wall does not exist.`, '{opening}: referenced wall does not exist.', { opening: o.id });
       if (!['door', 'window', 'passage'].includes(o.type)) fail('Unknown opening type.', 'Unknown opening type.');
       const len = distance(w.start, w.end);
@@ -182,6 +202,12 @@ export function validateProject(project, { complete = false } = {}) {
       number(o.sill_m, 0, f.height_m, 'Opening sill', 'Sill height (m)'); number(o.head_m, 0.05, f.height_m, 'Opening head', 'Head height (m)');
       if (o.head_m - o.sill_m < 0.05) fail('Opening head must be at least 0.05 m above its sill.', 'Opening head must be at least 0.05 m above its sill.');
       if (o.type !== 'window' && o.sill_m !== 0) fail('Doors and passages must have a sill height of 0 m.', 'Doors and passages must have a sill height of 0 m.');
+      if (Object.hasOwn(o, 'swing')) {
+        if (o.type !== 'door') fail('Only doors accept hinge and opening-direction settings.', 'Only doors accept hinge and opening-direction settings.');
+        fields(o.swing, ['hinge', 'side'], 'Door swing');
+        if (!DOOR_SWING.hinges.includes(o.swing.hinge)) fail('Choose the wall start or wall end as the hinge edge.', 'Choose the wall start or wall end as the hinge edge.');
+        if (!DOOR_SWING.sides.includes(o.swing.side)) fail('Choose the wall side the door opens toward.', 'Choose the wall side the door opens toward.');
+      }
       if (o.offset_m + o.width_m > len + EPS) fail('Opening extends past the wall. Reduce its width or offset.', 'Opening extends past the wall. Reduce its width or offset.');
     }
     for (let i = 0; i < f.openings.length; i++) for (let j = i + 1; j < f.openings.length; j++) {

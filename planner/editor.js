@@ -20,7 +20,7 @@ import { roomBounds, roomMoveGroup, moveRoom, resizeRoom } from './room-transfor
 import { t, LOCALES, initI18n, setLocale, getLocale, onLocaleChange, translateStatic } from './i18n.js';
 
 import * as THREE from '../vendor/three.module.min.js';
-import { LIMITS, ITEM_TYPES, clone, round, distance, signedArea, pointInPolygon, projectOnWall, nearestOpeningOffset, nextId, newFloor, blankProject, outlineRoom, validateProject, wallPieces, floorBounds } from './model.js';
+import { LIMITS, ITEM_TYPES, clone, round, distance, signedArea, pointInPolygon, projectOnWall, nearestOpeningOffset, nextId, newFloor, blankProject, outlineRoom, validateProject, wallPieces, floorBounds, doorSwing, doorSwingGeometry } from './model.js';
 import { CATALOG } from './catalog.js';
 import { getCatalogModel, getCatalogStyle, buildFurnitureAsset, PATTERNS, supportsFurniturePattern, supportsCurtain } from './furniture.js';
 
@@ -652,10 +652,16 @@ function buildInspector(parent) {
     }, () => t('Wall split into two segments.'))));
   } else if (kind === 'openings') {
     const wall = f.walls.find(w => w.id === object.wall_id);
-    field(parent, t('Opening type'), object.type, v => editObject(o => { o.type = v; if (v !== 'window') o.sill_m = 0; }), { options: ['door', 'window', 'passage'].map(value => ({ value, label: t(value) })) });
+    field(parent, t('Opening type'), object.type, v => editObject(o => { o.type = v; if (v !== 'window') o.sill_m = 0; if (v !== 'door') delete o.swing; }), { options: ['door', 'window', 'passage'].map(value => ({ value, label: t(value) })) });
     field(parent, t('Width (m)'), object.width_m, v => editObject(o => { o.width_m = v; }), { type: 'number', min: .05, max: distance(wall.start, wall.end) });
     field(parent, t('Offset from wall start (m)'), object.offset_m, v => editObject(o => { o.offset_m = v; }), { type: 'number', min: 0, help: t('Wall starts at x {x}, z {z}. Offset locates the first edge of this opening.', { x: wall.start[0], z: wall.start[1] }) });
     const r = row(parent); field(r, t('Sill height (m)'), object.sill_m, v => editObject(o => { o.sill_m = v; }), { type: 'number', min: 0, max: f.height_m }); field(r, t('Head height (m)'), object.head_m, v => editObject(o => { o.head_m = v; }), { type: 'number', min: .05, max: f.height_m });
+    if (object.type === 'door') {
+      const swing = doorSwing(object);
+      section(parent, t('Door swing'));
+      field(parent, t('Hinged on'), swing.hinge, v => editObject(o => { o.swing = { ...doorSwing(o), hinge: v }; }, () => t('Door hinge edge changed.')), { options: [{ value: 'start', label: t('Wall start edge') }, { value: 'end', label: t('Wall end edge') }], help: t('The hinge edge is this opening’s first or second edge, counting from the wall start.') });
+      field(parent, t('Opens toward'), swing.side, v => editObject(o => { o.swing = { ...doorSwing(o), side: v }; }, () => t('Door opening direction changed.')), { options: [{ value: 'left', label: t('Left of the wall') }, { value: 'right', label: t('Right of the wall') }], help: t('Left and right are the wall sides seen while walking from its start to its end. Choose the other side to open the door the opposite way.') });
+    }
     parent.append(node('p', 'callout', t('These dimensions remove wall geometry in both the preview and the exported build. The window tint is only a preview aid.')));
     parent.append(button(t('Select parent wall'), () => { setSelection({ kind: 'walls', id: wall.id }); renderUI(); renderPlan(); }));
   } else if (kind === 'items') {
@@ -896,9 +902,14 @@ function renderPlan() {
     path([start, end]); ctx.lineWidth = Math.max(6, w.thickness_m * map.scale + 2); ctx.strokeStyle = planColors.background; ctx.stroke();
     ctx.strokeStyle = active ? planColors.openingSelection : o.type === 'window' ? planColors.window : planColors.door; ctx.lineWidth = active ? 3 : 1.5;
     if (o.type === 'window') { path([start, end]); ctx.stroke(); const shift = .035; path([[start[0] - uz * shift, start[1] + ux * shift], [end[0] - uz * shift, end[1] + ux * shift]]); ctx.stroke(); }
-    else if (o.type === 'door') {
-      const [x, y] = toScreen(start), angle = Math.atan2(uz, ux), radius = o.width_m * map.scale;
-      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - Math.sin(angle) * radius, y + Math.cos(angle) * radius); ctx.stroke(); ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.arc(x, y, radius, angle, angle + Math.PI / 2); ctx.stroke(); ctx.setLineDash([]);
+    else if (o.type === 'door' && doorSwingGeometry(w, o)) {
+      const swing = doorSwingGeometry(w, o), [x, y] = toScreen(swing.pivot);
+      const [fx, fy] = toScreen(swing.free), [tx, ty] = toScreen(swing.tip);
+      const freeAngle = Math.atan2(fy - y, fx - x), tipAngle = Math.atan2(ty - y, tx - x);
+      let delta = tipAngle - freeAngle; if (delta > Math.PI) delta -= Math.PI * 2; else if (delta < -Math.PI) delta += Math.PI * 2;
+      const radius = o.width_m * map.scale;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(tipAngle) * radius, y + Math.sin(tipAngle) * radius); ctx.stroke();
+      ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.arc(x, y, radius, freeAngle, freeAngle + delta, delta < 0); ctx.stroke(); ctx.setLineDash([]);
     } else { ctx.setLineDash([3, 3]); path([start, end]); ctx.stroke(); ctx.setLineDash([]); }
     if (active) { path([start, end]); ctx.lineWidth = 7; ctx.strokeStyle = planColors.openingSelection + '55'; ctx.stroke(); }
   }

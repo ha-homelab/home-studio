@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
-import { newFloor, outlineRoom, validateProject } from '../planner/model.js';
+import { newFloor, outlineRoom, validateProject, doorSwing, doorSwingGeometry } from '../planner/model.js';
 import { moveRoom, resizeRoom, roomMoveGroup } from '../planner/room-transform.js';
 
 const clone = value => structuredClone(value);
@@ -241,5 +241,25 @@ assert.deepEqual(result.items[1], remoteBefore, 'A stationary bound window preve
 result = moveRoom(mismatchedRoom, 'study', 1, 1);
 assert.deepEqual(result.items[0].position_m, { x: 2, y: .03, z: 1.2 }, 'Rigid moves also follow the bound window across room assignments');
 assert.deepEqual(result.items[1], remoteBefore);
+// Door hinge and opening direction: a plan convention that still validates.
+const swingWall = { start: [0, 0], end: [4, 0] }, swingDoor = opening('swing_door', 'wall');
+assert.deepEqual(doorSwing({ type: 'door' }), { hinge: 'start', side: 'left' }, 'A door without settings keeps the original plan convention');
+for (const hinge of ['start', 'end']) for (const side of ['left', 'right']) {
+  const geometry = doorSwingGeometry(swingWall, { ...swingDoor, swing: { hinge, side } });
+  const pivotX = hinge === 'end' ? 2 : 1, perpendicular = side === 'left' ? 1 : -1;
+  assert.deepEqual(geometry.pivot, [pivotX, 0], `The ${hinge} edge carries the hinge`);
+  assert.deepEqual(geometry.free, [hinge === 'end' ? 1 : 2, 0], 'The opposite edge stays the free jamb');
+  assert.deepEqual(geometry.tip, [pivotX, perpendicular], `The leaf opens ${side} of the wall`);
+  assert(Math.abs(geometry.tip[0] - geometry.pivot[0]) ** 2 + Math.abs(geometry.tip[1] - geometry.pivot[1]) ** 2 === 1, 'The leaf matches the opening width');
+}
+const swingFloor = fixture();
+swingFloor.openings[0].swing = { hinge: 'end', side: 'right' };
+valid(clone(swingFloor));
+const swingWindow = clone(swingFloor); swingWindow.openings[0].type = 'window'; swingWindow.openings[0].sill_m = .9;
+assert.throws(() => valid(swingWindow), /Only doors accept hinge/, 'A window cannot carry a door swing');
+const swingHinge = clone(swingFloor); swingHinge.openings[0].swing = { hinge: 'middle', side: 'left' };
+assert.throws(() => valid(swingHinge), /wall start or wall end/, 'The hinge edge is limited to the opening edges');
+const swingExtra = clone(swingFloor); swingExtra.openings[0].swing = { hinge: 'start', side: 'left', angle: 45 };
+assert.throws(() => valid(swingExtra), /Door swing: unknown fields/, 'The swing stores only the hinge edge and side');
 console.log('Dense room transform CPU medians:', JSON.stringify(timings));
 console.log('Room transforms passed: owned and connected moves, rectangular shared boundaries, four-room junctions, attachments, fixed opening widths, item placement, collision/inversion rejection, and immutable rollback.');
