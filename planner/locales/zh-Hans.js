@@ -809,4 +809,11 @@ export default {
   "model.pergola_steel": "钢制花园棚架",
   "model.bidet": "落地式坐浴盆",
   "model.shower_enclosure": "开放式淋浴房",
+  "Door swing": "门开启方向",
+  "Hinged on": "合页位置",
+  "Opens toward": "开启方向",
+  "Wall start edge": "墙起点一侧",
+  "Wall end edge": "墙终点一侧",
+  "Left of the wall": "墙的左侧",
+  "Right of the wall": "墙的右侧",
 };

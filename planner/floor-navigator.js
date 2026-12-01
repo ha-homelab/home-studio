@@ -1,5 +1,5 @@
 // Static floor previews share the model's metric bounds, without a render loop.
-import { distance, floorBounds } from './model.js';
+import { distance, floorBounds, doorSwingGeometry } from './model.js';
 import { getCatalogModel, getCatalogStyle } from './furniture.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -24,7 +24,7 @@ function geometryKey(floor) {
   return JSON.stringify([
     floor.rooms.map(room => [room.polygon, room.material]),
     floor.walls.map(wall => [wall.id, wall.start, wall.end, wall.thickness_m]),
-    floor.openings.map(opening => [opening.wall_id, opening.type, opening.offset_m, opening.width_m]),
+    floor.openings.map(opening => [opening.wall_id, opening.type, opening.offset_m, opening.width_m, opening.swing?.hinge, opening.swing?.side]),
     floor.items.map(item => [item.type, item.position_m.x, item.position_m.y, item.position_m.z,
       item.dimensions_m.width, item.dimensions_m.depth, item.dimensions_m.height, item.rotation_deg, itemColor(item)]),
   ]);
@@ -71,11 +71,14 @@ function drawFloor(svg, floor, bounds) {
     const start = [wall.start[0] + ux * opening.offset_m, wall.start[1] + uz * opening.offset_m];
     const end = [start[0] + ux * opening.width_m, start[1] + uz * opening.width_m];
     add('path', { d: path([start, end]), fill: 'none', stroke: '#f6f8f1', 'stroke-width': number(Math.max(2.8, wall.thickness_m * scale + 1)) });
-    if (opening.type === 'door') {
-      const swung = [start[0] - uz * opening.width_m, start[1] + ux * opening.width_m];
-      const radius = number(opening.width_m * scale);
-      add('path', { d: path([start, swung]), fill: 'none', stroke: '#b28d60', 'stroke-width': 1 });
-      add('path', { d: `${path([end])}A${radius} ${radius} 0 0 1 ${point(swung).join(' ')}`, fill: 'none', stroke: '#b28d60', 'stroke-width': .65 });
+    const swing = opening.type === 'door' ? doorSwingGeometry(wall, opening) : null;
+    if (swing) {
+      const radius = number(opening.width_m * scale), [hx, hy] = point(swing.pivot);
+      const [fx, fy] = point(swing.free), tip = point(swing.tip);
+      // The SVG arc follows the shorter quarter turn on the leaf's own side.
+      const clockwise = (fx - hx) * (tip[1] - hy) - (fy - hy) * (tip[0] - hx) > 0 ? 1 : 0;
+      add('path', { d: path([swing.pivot, swing.tip]), fill: 'none', stroke: '#b28d60', 'stroke-width': 1 });
+      add('path', { d: `${path([swing.free])}A${radius} ${radius} 0 0 ${clockwise} ${tip.join(' ')}`, fill: 'none', stroke: '#b28d60', 'stroke-width': .65 });
     } else add('path', {
       d: path([start, end]), fill: 'none', stroke: opening.type === 'window' ? '#609ea9' : '#98a98b',
       'stroke-width': opening.type === 'window' ? 1.5 : 1, ...(opening.type === 'passage' ? { 'stroke-dasharray': '2 2' } : {}),

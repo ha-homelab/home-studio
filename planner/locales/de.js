@@ -809,4 +809,11 @@ export default {
   "model.pergola_steel": "Gartenpergola aus Stahl",
   "model.bidet": "Standbidet",
   "model.shower_enclosure": "Begehbare Duschkabine",
+  "Door swing": "Türanschlag",
+  "Hinged on": "Angeschlagen an",
+  "Opens toward": "Öffnet nach",
+  "Wall start edge": "Wandanfang",
+  "Wall end edge": "Wandende",
+  "Left of the wall": "Links der Wand",
+  "Right of the wall": "Rechts der Wand",
 };

@@ -809,4 +809,11 @@ export default {
   "model.pergola_steel": "Pérgola de jardín de acero",
   "model.bidet": "Bidé de pie",
   "model.shower_enclosure": "Mampara de ducha abierta",
+  "Door swing": "Sentido de apertura",
+  "Hinged on": "Bisagra en",
+  "Opens toward": "Abre hacia",
+  "Wall start edge": "Inicio de la pared",
+  "Wall end edge": "Final de la pared",
+  "Left of the wall": "Izquierda de la pared",
+  "Right of the wall": "Derecha de la pared",
 };

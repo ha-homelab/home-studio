@@ -809,4 +809,11 @@ export default {
   "model.pergola_steel": "강철 정원 퍼골라",
   "model.bidet": "바닥 설치형 비데",
   "model.shower_enclosure": "개방형 샤워 부스",
+  "Door swing": "문 열림 방향",
+  "Hinged on": "경첩 위치",
+  "Opens toward": "열리는 방향",
+  "Wall start edge": "벽 시작 쪽",
+  "Wall end edge": "벽 끝 쪽",
+  "Left of the wall": "벽의 왼쪽",
+  "Right of the wall": "벽의 오른쪽",
 };

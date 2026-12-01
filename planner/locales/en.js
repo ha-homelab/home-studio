@@ -809,4 +809,11 @@ export default {
   "model.pergola_steel": "Steel garden pergola",
   "model.bidet": "Floor-standing bidet",
   "model.shower_enclosure": "Walk-in shower enclosure",
+  "Door swing": "Door swing",
+  "Hinged on": "Hinged on",
+  "Opens toward": "Opens toward",
+  "Wall start edge": "Wall start edge",
+  "Wall end edge": "Wall end edge",
+  "Left of the wall": "Left of the wall",
+  "Right of the wall": "Right of the wall",
 };

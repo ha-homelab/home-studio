@@ -809,4 +809,11 @@ export default {
   "model.pergola_steel": "پرگولای فولادی باغ",
   "model.bidet": "بیده پایه‌دار",
   "model.shower_enclosure": "محفظه دوش با ورودی باز",
+  "Door swing": "جهت بازشدن در",
+  "Hinged on": "لولا در",
+  "Opens toward": "بازشو به سمت",
+  "Wall start edge": "ابتدای دیوار",
+  "Wall end edge": "انتهای دیوار",
+  "Left of the wall": "سمت چپ دیوار",
+  "Right of the wall": "سمت راست دیوار",
 };

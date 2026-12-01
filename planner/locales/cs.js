@@ -809,4 +809,11 @@ export default {
   "model.pergola_steel": "Ocelová zahradní pergola",
   "model.bidet": "Stojací bidet",
   "model.shower_enclosure": "Sprchový kout walk-in",
+  "Door swing": "Směr otevírání",
+  "Hinged on": "Pant na",
+  "Opens toward": "Otevírá se k",
+  "Wall start edge": "Začátek stěny",
+  "Wall end edge": "Konec stěny",
+  "Left of the wall": "Vlevo od stěny",
+  "Right of the wall": "Vpravo od stěny",
 };

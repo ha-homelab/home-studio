@@ -76,6 +76,22 @@ const server = http.createServer((request, response) => {
     });
     assert.deepEqual(lifecycle, { stableSelection: true, stableMetadata: true, stableOrder: true, injected: false, geometryUpdates: true, stableAfterGeometry: true, removalFocus: true });
 
+    const arcs = await page.evaluate(() => {
+      const floor = fixtureModel.newFloor('ground', 'Ground floor');
+      project.floors = [floor];
+      floor.walls = [{ id: 'swing_wall', start: [0, 0], end: [4, 0], thickness_m: .15 }];
+      const leafSide = side => {
+        floor.openings = [{ id: 'swing_door', wall_id: 'swing_wall', type: 'door', offset_m: 1, width_m: 1, sill_m: 0, head_m: 2.1, swing: { hinge: 'start', side } }];
+        navigatorUI.update(project, 'ground');
+        const paths = [...document.querySelectorAll('#navigator svg path')].filter(node => node.getAttribute('stroke') === '#b28d60');
+        const arc = paths.find(node => node.getAttribute('d').includes('A')), leaf = paths.find(node => !node.getAttribute('d').includes('A'));
+        return arc.getPointAtLength(arc.getTotalLength()).y - leaf.getPointAtLength(0).y;
+      };
+      return { left: leafSide('left'), right: leafSide('right') };
+    });
+    assert(arcs.left < -1, 'Walking toward +x, the left leaf opens up the page');
+    assert(arcs.right > 1, 'Walking toward +x, the right leaf opens down the page');
+
     await page.evaluate(() => {
       project.floors = Array.from({ length: 30 }, (_, i) => fixtureModel.newFloor(`floor_${i}`, `Floor ${i + 1}`));
       navigatorUI.update(project, 'floor_0');

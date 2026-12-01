@@ -809,4 +809,11 @@ export default {
   "model.pergola_steel": "Сталева садова пергола",
   "model.bidet": "Підлогове біде",
   "model.shower_enclosure": "Душова кабіна з відкритим входом",
+  "Door swing": "Напрямок відчинення",
+  "Hinged on": "Завіси з боку",
+  "Opens toward": "Відчиняється в бік",
+  "Wall start edge": "Початок стіни",
+  "Wall end edge": "Кінець стіни",
+  "Left of the wall": "Ліворуч від стіни",
+  "Right of the wall": "Праворуч від стіни",
 };

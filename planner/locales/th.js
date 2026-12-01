@@ -809,4 +809,11 @@ export default {
   "model.pergola_steel": "ซุ้มเหล็กในสวน",
   "model.bidet": "โถบิเดต์แบบตั้งพื้น",
   "model.shower_enclosure": "ฉากกั้นอาบน้ำแบบเดินเข้า",
+  "Door swing": "ทิศทางการเปิดประตู",
+  "Hinged on": "บานพับอยู่ด้าน",
+  "Opens toward": "เปิดเข้าหา",
+  "Wall start edge": "จุดเริ่มผนัง",
+  "Wall end edge": "จุดสิ้นสุดผนัง",
+  "Left of the wall": "ด้านซ้ายของผนัง",
+  "Right of the wall": "ด้านขวาของผนัง",
 };

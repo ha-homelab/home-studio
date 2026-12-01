@@ -808,4 +808,11 @@ export default {
   "model.pergola_steel": "Стальная садовая пергола",
   "model.bidet": "Напольное биде",
   "model.shower_enclosure": "Душевое ограждение с открытым входом",
+  "Door swing": "Направление открывания",
+  "Hinged on": "Петли на стороне",
+  "Opens toward": "Открывается в сторону",
+  "Wall start edge": "Начало стены",
+  "Wall end edge": "Конец стены",
+  "Left of the wall": "Слева от стены",
+  "Right of the wall": "Справа от стены",
 };

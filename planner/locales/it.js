@@ -809,4 +809,11 @@ export default {
   "model.pergola_steel": "Pergola da giardino in acciaio",
   "model.bidet": "Bidet a pavimento",
   "model.shower_enclosure": "Box doccia walk-in",
+  "Door swing": "Senso di apertura",
+  "Hinged on": "Cerniera su",
+  "Opens toward": "Apre verso",
+  "Wall start edge": "Inizio della parete",
+  "Wall end edge": "Fine della parete",
+  "Left of the wall": "Sinistra della parete",
+  "Right of the wall": "Destra della parete",
 };

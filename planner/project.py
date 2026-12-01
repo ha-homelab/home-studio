@@ -260,12 +260,20 @@ def validate_project(project, *, complete=True):
         openings = {}
         for oi, opening in enumerate(floor["openings"]):
             op = f"{path}.openings[{oi}]"
-            fields(opening, {"id", "wall_id", "type", "offset_m", "width_m", "sill_m", "head_m"}, op)
+            fields(opening, {"id", "wall_id", "type", "offset_m", "width_m", "sill_m", "head_m"}, op, {"swing"})
             identifier(opening["wall_id"], op + ".wall_id")
             if opening["wall_id"] not in walls:
                 fail(op + ".wall_id", "unknown wall ID " + opening["wall_id"])
             if opening["type"] not in ("door", "window", "passage"):
                 fail(op + ".type", "choose door, window or passage")
+            if "swing" in opening:
+                if opening["type"] != "door":
+                    fail(op + ".swing", "only doors accept hinge and opening-direction settings")
+                fields(opening["swing"], {"hinge", "side"}, op + ".swing")
+                if opening["swing"]["hinge"] not in ("start", "end"):
+                    fail(op + ".swing.hinge", "choose the wall start or wall end as the hinge edge")
+                if opening["swing"]["side"] not in ("left", "right"):
+                    fail(op + ".swing.side", "choose the wall side the door opens toward")
             length = math.dist(walls[opening["wall_id"]]["start"], walls[opening["wall_id"]]["end"])
             offset = number(opening["offset_m"], op + ".offset_m", 0, length)
             width = number(opening["width_m"], op + ".width_m", .05, length)

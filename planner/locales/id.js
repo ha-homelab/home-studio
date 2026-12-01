@@ -809,4 +809,11 @@ export default {
   "model.pergola_steel": "Pergola taman baja",
   "model.bidet": "Bidet berdiri",
   "model.shower_enclosure": "Bilik pancuran terbuka",
+  "Door swing": "Arah bukaan pintu",
+  "Hinged on": "Engsel di",
+  "Opens toward": "Membuka ke",
+  "Wall start edge": "Awal dinding",
+  "Wall end edge": "Ujung dinding",
+  "Left of the wall": "Kiri dinding",
+  "Right of the wall": "Kanan dinding",
 };
