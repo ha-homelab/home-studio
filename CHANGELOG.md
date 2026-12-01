@@ -1,5 +1,50 @@
 # Changelog
 
+## [1.5.0] - Door hinge side and opening direction
+
+### Added
+
+- Every door records which edge carries its hinge and which side of the wall it
+  opens toward. **Hinged on** chooses the opening's first or second edge, counted
+  from the wall start; **Opens toward** chooses the wall's left or right side
+  while walking from its start to its end. The 2D plan and the floor thumbnail
+  draw the leaf and its swing arc from those settings.
+- The optional `swing` setting is validated by the JavaScript and Python
+  validators and translated in every editor language, so inspector choices match
+  the help text and the saved project file.
+
+### Fixed
+
+- Doors without a recorded swing keep the first edge and the right-hand side of
+  the wall, which is the leaf and arc drawn before the setting existed.
+- Switching a door back to a window or passage clears its hinge and opening
+  direction instead of leaving them behind.
+
+### Compatibility
+
+- `swing` is optional and a drawing convention, not a measurement: it never
+  changes an opening's width, offset or height. Drawing-package schedules and plan
+  projections still list openings without a hinge or side column.
+- Older strict editors or compilers may reject the new field. Keep your original
+  JSON backup and use compatible tools rather than removing the setting.
+
+### Upgrade
+
+- To update to 1.5.0, back up Home Assistant and export your original project JSON.
+  Update through HACS or install `home_floorplan.zip` from the matching
+  [release](https://github.com/ha-homelab/home-studio/releases), restart Home Assistant,
+  and reload the browser. Existing drawings load unchanged.
+- The hosted editor and installed HA integration update separately and keep
+  separate drafts. Opening the hosted editor does not upgrade HA or transfer a
+  project. Use JSON export/import to move drawings between compatible versions.
+
+### Security
+
+- Door hinge and opening-direction settings are part of the exported project and
+  of any generated drawing package. Review exported files before sharing them
+  publicly; they are generated from the current project and are not anonymized
+  automatically.
+
 ## [1.4.0] - Drawings, materials and device feedback
 
 ### Added
