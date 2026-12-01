@@ -168,7 +168,7 @@ swing arc from those settings, so switching either one mirrors the door. The
 swing is a drawing convention, not a measurement: it does not change the
 opening's size or position, and switching a door back to a window or passage
 clears it. Drawings without the setting keep the original convention (first
-edge, left side).
+edge, right side).
 
 Select a room to edit **Width (m)** and **Depth (m)**, or drag one of its four
 corner handles in 2D. Numeric dimensions scale the room from its minimum x/z

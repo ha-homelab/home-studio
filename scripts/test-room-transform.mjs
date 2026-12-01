@@ -243,15 +243,22 @@ assert.deepEqual(result.items[0].position_m, { x: 2, y: .03, z: 1.2 }, 'Rigid mo
 assert.deepEqual(result.items[1], remoteBefore);
 // Door hinge and opening direction: a plan convention that still validates.
 const swingWall = { start: [0, 0], end: [4, 0] }, swingDoor = opening('swing_door', 'wall');
-assert.deepEqual(doorSwing({ type: 'door' }), { hinge: 'start', side: 'left' }, 'A door without settings keeps the original plan convention');
+assert.deepEqual(doorSwing({ type: 'door' }), { hinge: 'start', side: 'right' }, 'A door without settings keeps the original plan convention');
+// Side is read while walking from the wall start to its end: facing +x, the
+// left hand points at -z, so `left` must win over the page order intuition.
 for (const hinge of ['start', 'end']) for (const side of ['left', 'right']) {
   const geometry = doorSwingGeometry(swingWall, { ...swingDoor, swing: { hinge, side } });
-  const pivotX = hinge === 'end' ? 2 : 1, perpendicular = side === 'left' ? 1 : -1;
+  const pivotX = hinge === 'end' ? 2 : 1, perpendicular = side === 'left' ? -1 : 1;
   assert.deepEqual(geometry.pivot, [pivotX, 0], `The ${hinge} edge carries the hinge`);
   assert.deepEqual(geometry.free, [hinge === 'end' ? 1 : 2, 0], 'The opposite edge stays the free jamb');
   assert.deepEqual(geometry.tip, [pivotX, perpendicular], `The leaf opens ${side} of the wall`);
-  assert(Math.abs(geometry.tip[0] - geometry.pivot[0]) ** 2 + Math.abs(geometry.tip[1] - geometry.pivot[1]) ** 2 === 1, 'The leaf matches the opening width');
+  assert(Math.abs(Math.hypot(geometry.tip[0] - geometry.pivot[0], geometry.tip[1] - geometry.pivot[1]) - 1) < 1e-9, 'The leaf matches the opening width');
 }
+const southWall = { start: [4, 0], end: [4, 5] };
+const southLeft = doorSwingGeometry(southWall, { ...swingDoor, swing: { hinge: 'start', side: 'left' } });
+const southRight = doorSwingGeometry(southWall, { ...swingDoor, swing: { hinge: 'start', side: 'right' } });
+assert.deepEqual(southLeft.tip, [5, 1], 'Walking toward +z, the left hand side is +x');
+assert.deepEqual(southRight.tip, [3, 1], 'Walking toward +z, the right hand side is -x');
 const swingFloor = fixture();
 swingFloor.openings[0].swing = { hinge: 'end', side: 'right' };
 valid(clone(swingFloor));

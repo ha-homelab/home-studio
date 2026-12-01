@@ -73,11 +73,11 @@ export function nearestOpeningOffset(wall, openings, width, preferred, snapped) 
 // Door leaves are a plan convention, not measured geometry: the hinge sits on
 // one edge of the opening, and the leaf opens toward one side of the wall.
 // Absent settings keep the original drawing: hinged at the first edge, opening
-// toward the wall's left side when walking from its start to its end.
+// toward the wall's right side when walking from its start to its end.
 export const DOOR_SWING = Object.freeze({ hinges: ['start', 'end'], sides: ['left', 'right'] });
 export function doorSwing(opening) {
   const swing = opening && typeof opening === 'object' ? opening.swing : null;
-  return { hinge: swing?.hinge === 'end' ? 'end' : 'start', side: swing?.side === 'right' ? 'right' : 'left' };
+  return { hinge: swing?.hinge === 'end' ? 'end' : 'start', side: swing?.side === 'left' ? 'left' : 'right' };
 }
 export function doorSwingGeometry(wall, opening) {
   const len = distance(wall.start, wall.end);
@@ -87,7 +87,8 @@ export function doorSwingGeometry(wall, opening) {
   const end = [start[0] + ux * opening.width_m, start[1] + uz * opening.width_m];
   const { hinge, side } = doorSwing(opening);
   const pivot = hinge === 'end' ? end : start, free = hinge === 'end' ? start : end;
-  const px = side === 'right' ? uz : -uz, pz = side === 'right' ? -ux : ux;
+  // Walking from start to end, the left hand points at (uz, -ux).
+  const px = side === 'right' ? -uz : uz, pz = side === 'right' ? ux : -ux;
   return { start, end, pivot, free, tip: [pivot[0] + px * opening.width_m, pivot[1] + pz * opening.width_m], hinge, side };
 }
 export function nextId(floor, prefix) {

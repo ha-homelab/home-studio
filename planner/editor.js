@@ -899,11 +899,12 @@ function renderPlan() {
     const len = distance(w.start, w.end), ux = (w.end[0] - w.start[0]) / len, uz = (w.end[1] - w.start[1]) / len;
     const start = [w.start[0] + ux * o.offset_m, w.start[1] + uz * o.offset_m], end = [start[0] + ux * o.width_m, start[1] + uz * o.width_m];
     const active = selection?.kind === 'openings' && selection.id === o.id;
+    const swing = o.type === 'door' ? doorSwingGeometry(w, o) : null;
     path([start, end]); ctx.lineWidth = Math.max(6, w.thickness_m * map.scale + 2); ctx.strokeStyle = planColors.background; ctx.stroke();
     ctx.strokeStyle = active ? planColors.openingSelection : o.type === 'window' ? planColors.window : planColors.door; ctx.lineWidth = active ? 3 : 1.5;
     if (o.type === 'window') { path([start, end]); ctx.stroke(); const shift = .035; path([[start[0] - uz * shift, start[1] + ux * shift], [end[0] - uz * shift, end[1] + ux * shift]]); ctx.stroke(); }
-    else if (o.type === 'door' && doorSwingGeometry(w, o)) {
-      const swing = doorSwingGeometry(w, o), [x, y] = toScreen(swing.pivot);
+    else if (swing) {
+      const [x, y] = toScreen(swing.pivot);
       const [fx, fy] = toScreen(swing.free), [tx, ty] = toScreen(swing.tip);
       const freeAngle = Math.atan2(fy - y, fx - x), tipAngle = Math.atan2(ty - y, tx - x);
       let delta = tipAngle - freeAngle; if (delta > Math.PI) delta -= Math.PI * 2; else if (delta < -Math.PI) delta += Math.PI * 2;
