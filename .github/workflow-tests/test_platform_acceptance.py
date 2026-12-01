@@ -33,6 +33,25 @@ def inventory():
     return module.expand(module.load_manifest())
 
 
+def assert_observation_verdict(document):
+    """Assert the weekly observation keeps a blocking verdict for its one lane."""
+    safari = document['jobs']['safari']
+    assert document['permissions'] == {'contents': 'read'}, document['permissions']
+    assert safari.get('continue-on-error') == 'true', safari.get('continue-on-error')
+    assert 'if' not in safari, safari.get('if')
+    verdict = document['jobs'].get('verdict') or {}
+    assert verdict.get('needs') in ('safari', ['safari']), verdict.get('needs')
+    assert verdict.get('if') == '${{ !cancelled() }}', verdict.get('if')
+    assert verdict.get('permissions') == {'contents': 'read', 'actions': 'read'}, verdict.get('permissions')
+    assert int(verdict.get('timeout-minutes', 0)) == 5, verdict.get('timeout-minutes')
+    step = (verdict.get('steps') or [{}])[-1]
+    assert step.get('run') == VERDICT_SCRIPT.replace('scripts/', 'python3 scripts/'), step.get('run')
+    assert step.get('env') == {
+        'GITHUB_TOKEN': '${{ github.token }}',
+        'REQUIRED_LANES': "Safari (${{ inputs.runner || 'macos-15' }}, installed stable observation)",
+    }, step.get('env')
+
+
 class PlatformAcceptanceTests(unittest.TestCase):
     def upload_action(self):
         path = ROOT / '.github/actions/upload-acceptance-artifact/action.yml'
@@ -844,7 +863,7 @@ class PlatformAcceptanceTests(unittest.TestCase):
         self.assertEqual(observation['permissions'], {'contents': 'read'})
         job = observation['jobs']['safari']
         self.assertEqual(job['runs-on'], "${{ inputs.runner || 'macos-15' }}")
-        self.assertNotIn('continue-on-error', job)
+        assert_observation_verdict(observation)
         self.assertNotIn('if', job)
         self.assertEqual(int(job['timeout-minutes']), 25)
         for step in job['steps']:
@@ -875,7 +894,28 @@ class PlatformAcceptanceTests(unittest.TestCase):
         self.assertEqual(upload['with']['if-no-files-found'], 'error')
         self.assertEqual(upload['with']['retention-days'], '14')
 
-    def test_macos_gecko_backends_are_scoped_to_the_supported_versions(self):
+    def test_observation_verdict_rejects_a_weakened_lane_rule(self):
+        observation = workflow('safari-macos15-observation.yml')
+
+        def step_of(document):
+            return document['jobs']['verdict']['steps'][-1]
+
+        mutations = {
+            'lane tolerance removed': lambda document: document['jobs']['safari'].__setitem__('continue-on-error', 'false'),
+            'job conditional added': lambda document: document['jobs']['safari'].__setitem__('if', '${{ false }}'),
+            'verdict made non-blocking': lambda document: document['jobs']['verdict'].__setitem__('if', '${{ false }}'),
+            'verdict detached from the lane': lambda document: document['jobs']['verdict'].__setitem__('needs', []),
+            'run permission dropped': lambda document: document['jobs']['verdict'].__setitem__('permissions', {'contents': 'read'}),
+            'token dropped': lambda document: step_of(document)['env'].pop('GITHUB_TOKEN'),
+            'lane name dropped': lambda document: step_of(document)['env'].pop('REQUIRED_LANES'),
+            'script swapped for a no-op': lambda document: step_of(document).__setitem__('run', 'true'),
+        }
+        for name, mutate in mutations.items():
+            with self.subTest(mutation=name):
+                document = copy.deepcopy(observation)
+                mutate(document)
+                with self.assertRaises(AssertionError):
+                    assert_observation_verdict(document)
         jobs = workflow('platform-acceptance.yml')['jobs']
         browser = jobs['browser']['env']
         native = jobs['native-browser']['env']

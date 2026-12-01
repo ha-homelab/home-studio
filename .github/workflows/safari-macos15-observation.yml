@@ -22,6 +22,9 @@ jobs:
     name: Safari (${{ inputs.runner || 'macos-15' }}, installed stable observation)
     runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 25
+    # A runner that is never provisioned reports cancelled before any step runs.
+    # The verdict below is the blocking result and requires a recorded pass.
+    continue-on-error: true
     env:
       PYTHONUTF8: '1'
     steps:
@@ -56,3 +59,23 @@ jobs:
           path: acceptance-artifacts/safari/
           if-no-files-found: error
           retention-days: 14
+
+  verdict:
+    name: Observation verdict
+    needs: safari
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Require a recorded result from the observation lane
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REQUIRED_LANES: |-
+            Safari (${{ inputs.runner || 'macos-15' }}, installed stable observation)
+        run: python3 scripts/acceptance-capacity.py

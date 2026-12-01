@@ -745,6 +745,16 @@ workflow must be re-run before those lanes can be claimed. No test case,
 assertion, deadline or browser pin changes; this only stops a missing runner
 from being reported as a failed validation.
 
+The evidence is the recorded steps, not the job result: `continue-on-error`
+reports the job as successful to `needs` and can do the same in the API, while
+a recorded step keeps its real conclusion.
+
+`safari-macos15-observation.yml` runs the same verdict for its single weekly
+lane, named through `REQUIRED_LANES`. The host rule needs a sibling lane to
+justify tolerance and a one-lane observation has none, so a lost runner there is
+tolerated and reported while any step that did not pass still fails the weekly
+run.
+
 Artifact names are unique across the 74 browser jobs. A replacement can change
 the artifact ID and ZIP digest, so collectors must bind the final completed
 job's current API artifact and digest rather than an early provisional upload.
