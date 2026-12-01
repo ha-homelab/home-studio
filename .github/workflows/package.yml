@@ -55,6 +55,9 @@ jobs:
         run: python scripts/test-ha-ai.py
   platforms:
     uses: ./.github/workflows/platform-acceptance.yml
+    permissions:
+      contents: read
+      actions: read
   i18n:
     name: Language switching and project preservation
     runs-on: ubuntu-latest

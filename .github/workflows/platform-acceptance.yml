@@ -27,6 +27,7 @@ jobs:
           python3 scripts/test-browser-install.py
           python3 scripts/test-native-browser-download.py
           python3 scripts/test-ubuntu-apt.py
+          python3 scripts/test-acceptance-capacity.py
       - name: Expand all required targets
         id: matrix
         run: python3 scripts/browser-matrix.py --github-output "$GITHUB_OUTPUT"
@@ -40,6 +41,7 @@ jobs:
         os: [ubuntu-24.04, windows-2022, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    continue-on-error: true
     env:
       PYTHONUTF8: '1'
     steps:
@@ -73,6 +75,7 @@ jobs:
       matrix: ${{ fromJSON(needs.matrix.outputs.browser) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
+    continue-on-error: true
     env:
       PYTHONUTF8: '1'
       BROWSER_STABILITY_ENGINES: ${{ matrix.engine }}
@@ -233,6 +236,7 @@ jobs:
       matrix: ${{ fromJSON(needs.matrix.outputs.native) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
+    continue-on-error: true
     env:
       PYTHONUTF8: '1'
       NATIVE_BROWSER_PRODUCT: ${{ matrix.product }}
@@ -306,6 +310,7 @@ jobs:
     name: Safari (macos-15, installed stable)
     runs-on: macos-15
     timeout-minutes: 25
+    continue-on-error: true
     env:
       PYTHONUTF8: '1'
     steps:
@@ -334,3 +339,32 @@ jobs:
           path: acceptance-artifacts/safari/
           if-no-files-found: error
           retention-days: 14
+
+  # The lanes above tolerate a job result so a runner that is never
+  # provisioned cannot fail the required gate on its own. This verdict is the
+  # blocking result: it reads the recorded jobs and requires a real, passing
+  # execution from every expanded lane, tolerating only a job that recorded no
+  # steps at all on a macOS host.
+  acceptance:
+    name: Acceptance verdict
+    needs:
+      - matrix
+      - install
+      - browser
+      - native-browser
+      - safari
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Require a recorded result from every acceptance lane
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CAPACITY_BUDGET: '8'
+        run: python3 scripts/acceptance-capacity.py

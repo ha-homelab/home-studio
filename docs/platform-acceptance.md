@@ -722,6 +722,27 @@ browser or test failure. No test case, application interaction or browser
 session is retried; their deadlines are unchanged.
 The three package/install jobs currently publish no acceptance artifacts.
 
+### Lost runners and the acceptance verdict
+
+GitHub-hosted macOS arm64 runners can fail to be provisioned: the job is
+cancelled before any step starts and records no steps at all. A job result
+therefore cannot carry the required gate on its own, so the four acceptance
+lanes (`install`, `browser`, `native-browser`, `safari`) declare
+`continue-on-error: true`, and a separate blocking `Acceptance verdict` job
+decides the workflow result. `scripts/acceptance-capacity.py` reads the run's
+recorded jobs, expands the reviewed inventory into the same 77 names, and
+requires a real passing execution from every one of them.
+
+Only a lane that recorded no steps on a macOS host is tolerated, because macOS
+arm64 provisioning is the documented capacity constraint; at most eight such
+losses are accepted per run. A started job that failed, a cancellation after
+startup, a never-started Windows or Linux job, a missing or duplicated job, an
+exhausted budget and an unreadable job list all fail the verdict. Tolerated
+lanes are listed in the job summary and as warnings, they collect no acceptance
+evidence, and the workflow must be re-run before those lanes can be claimed.
+No test case, assertion, deadline or browser pin changes; this only stops a
+missing runner from being reported as a failed validation.
+
 Artifact names are unique across the 74 browser jobs. A replacement can change
 the artifact ID and ZIP digest, so collectors must bind the final completed
 job's current API artifact and digest rather than an early provisional upload.

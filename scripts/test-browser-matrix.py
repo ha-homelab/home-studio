@@ -41,7 +41,9 @@ class BrowserMatrixTests(unittest.TestCase):
         section = workflow.split('      - name: Compare native tap transports after a Chromium touch viewer failure\n')[1].split('      - name: ')[0]
         gate = "!cancelled() && matrix.engine == 'chromium' && matrix.profile != 'desktop' && (steps.viewer_6_acceptance.outcome == 'failure' || steps.viewer_24_acceptance.outcome == 'failure')"
         self.assertIn('if: ${{ ' + gate + ' }}', section)
-        self.assertNotIn('continue-on-error', workflow)
+        tolerance = [line for line in workflow.splitlines() if 'continue-on-error' in line]
+        self.assertEqual(tolerance, ['    continue-on-error: true'] * 4)
+        self.assertIn('run: python3 scripts/acceptance-capacity.py', workflow)
         self.assertIn("BROWSER_STABILITY_TRACE_INPUT: '1'", section)
         self.assertIn("DEBUG: ${{ matrix.engine == 'chromium' && 'pw:browser' || '' }}", workflow)
         for rooms in (6, 24):
