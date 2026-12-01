@@ -809,4 +809,11 @@ export default {
   "model.pergola_steel": "Pergola de jardin en acier",
   "model.bidet": "Bidet sur pied",
   "model.shower_enclosure": "Paroi de douche à l’italienne",
+  "Door swing": "Sens d’ouverture",
+  "Hinged on": "Charnière sur",
+  "Opens toward": "Ouverture vers",
+  "Wall start edge": "Début du mur",
+  "Wall end edge": "Fin du mur",
+  "Left of the wall": "À gauche du mur",
+  "Right of the wall": "À droite du mur",
 };

@@ -103,7 +103,7 @@ const scheduler = section('let canvasFrame =', 'let startupMessage =');
     view: 'plan', canvasSuspended: false, document: {hidden: false}, cancelCanvasRender() {},
     size: {width: 1000, height: 700}, map: {x: 0, y: 0, scale: 20}, planColors: {background: '#fff'},
     siteEditor: null, displayedFloor: () => trackedFloor, selection: null, drag: null, candidatePreview: null,
-    t: value => value, distance: model.distance,
+    t: value => value, distance: model.distance, doorSwingGeometry: model.doorSwingGeometry,
     ctx: {clearRect() {}, fillRect() {}, fillText() {}, setLineDash() {}, arc() {},
       beginPath() { pathPoints = []; }, moveTo(x, y) { pathPoints.push([x, y]); }, lineTo(x, y) { pathPoints.push([x, y]); },
       stroke() { if (this.strokeStyle === '#fff') gapPaths.push(pathPoints); }},

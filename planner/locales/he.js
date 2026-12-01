@@ -808,4 +808,11 @@ export default {
   "model.pergola_steel": "פרגולת פלדה לגינה",
   "model.bidet": "בידה עומד",
   "model.shower_enclosure": "מקלחון עם כניסה פתוחה",
+  "Door swing": "כיוון פתיחת הדלת",
+  "Hinged on": "ציר בצד",
+  "Opens toward": "נפתח אל",
+  "Wall start edge": "תחילת הקיר",
+  "Wall end edge": "סוף הקיר",
+  "Left of the wall": "משמאל לקיר",
+  "Right of the wall": "מימין לקיר",
 };

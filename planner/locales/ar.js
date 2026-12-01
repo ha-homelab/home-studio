@@ -808,4 +808,11 @@ export default {
   "model.pergola_steel": "عريشة حديقة فولاذية",
   "model.bidet": "بيديه أرضي",
   "model.shower_enclosure": "كابينة دش بمدخل مفتوح",
+  "Door swing": "اتجاه فتح الباب",
+  "Hinged on": "مفصل على",
+  "Opens toward": "يفتح نحو",
+  "Wall start edge": "بداية الجدار",
+  "Wall end edge": "نهاية الجدار",
+  "Left of the wall": "يسار الجدار",
+  "Right of the wall": "يمين الجدار",
 };

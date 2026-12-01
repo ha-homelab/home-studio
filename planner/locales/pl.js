@@ -809,4 +809,11 @@ export default {
   "model.pergola_steel": "Stalowa pergola ogrodowa",
   "model.bidet": "Bidet stojący",
   "model.shower_enclosure": "Kabina prysznicowa walk-in",
+  "Door swing": "Kierunek otwierania",
+  "Hinged on": "Zawias na",
+  "Opens toward": "Otwiera się w stronę",
+  "Wall start edge": "Początek ściany",
+  "Wall end edge": "Koniec ściany",
+  "Left of the wall": "Lewa strona ściany",
+  "Right of the wall": "Prawa strona ściany",
 };

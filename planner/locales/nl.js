@@ -809,4 +809,11 @@ export default {
   "model.pergola_steel": "Stalen tuinpergola",
   "model.bidet": "Staand bidet",
   "model.shower_enclosure": "Inloopdouche",
+  "Door swing": "Deurrichting",
+  "Hinged on": "Scharnier aan",
+  "Opens toward": "Opent naar",
+  "Wall start edge": "Begin van de wand",
+  "Wall end edge": "Einde van de wand",
+  "Left of the wall": "Links van de wand",
+  "Right of the wall": "Rechts van de wand",
 };
