@@ -659,8 +659,8 @@ function buildInspector(parent) {
     if (object.type === 'door') {
       const swing = doorSwing(object);
       section(parent, t('Door swing'));
-      field(parent, t('Hinged on'), swing.hinge, v => editObject(o => { o.swing = { ...doorSwing(o), hinge: v }; }, () => t('Door hinge edge changed.')), { options: [{ value: 'start', label: t('Wall start edge') }, { value: 'end', label: t('Wall end edge') }], help: t('The hinge edge is this opening’s first or second edge, counting from the wall start.') });
-      field(parent, t('Opens toward'), swing.side, v => editObject(o => { o.swing = { ...doorSwing(o), side: v }; }, () => t('Door opening direction changed.')), { options: [{ value: 'left', label: t('Left of the wall') }, { value: 'right', label: t('Right of the wall') }], help: t('Left and right are the wall sides seen while walking from its start to its end. Choose the other side to open the door the opposite way.') });
+      field(parent, t('Hinged on'), swing.hinge, v => editObject(o => { o.swing = { ...doorSwing(o), hinge: v }; }), { options: [{ value: 'start', label: t('Wall start edge') }, { value: 'end', label: t('Wall end edge') }] });
+      field(parent, t('Opens toward'), swing.side, v => editObject(o => { o.swing = { ...doorSwing(o), side: v }; }), { options: [{ value: 'left', label: t('Left of the wall') }, { value: 'right', label: t('Right of the wall') }] });
     }
     parent.append(node('p', 'callout', t('These dimensions remove wall geometry in both the preview and the exported build. The window tint is only a preview aid.')));
     parent.append(button(t('Select parent wall'), () => { setSelection({ kind: 'walls', id: wall.id }); renderUI(); renderPlan(); }));

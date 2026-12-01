@@ -809,4 +809,11 @@ export default {
   "model.pergola_steel": "スチール製ガーデンパーゴラ",
   "model.bidet": "床置きビデ",
   "model.shower_enclosure": "ウォークインシャワーブース",
+  "Door swing": "ドアの開き方向",
+  "Hinged on": "蝶番の位置",
+  "Opens toward": "開く方向",
+  "Wall start edge": "壁の始点側",
+  "Wall end edge": "壁の終点側",
+  "Left of the wall": "壁の左側",
+  "Right of the wall": "壁の右側",
 };

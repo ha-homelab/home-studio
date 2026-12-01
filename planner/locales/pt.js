@@ -809,4 +809,11 @@ export default {
   "model.pergola_steel": "Pérgola de jardim em aço",
   "model.bidet": "Bidé de chão",
   "model.shower_enclosure": "Cabine de duche aberta",
+  "Door swing": "Sentido de abertura",
+  "Hinged on": "Dobradiça em",
+  "Opens toward": "Abre para",
+  "Wall start edge": "Início da parede",
+  "Wall end edge": "Fim da parede",
+  "Left of the wall": "Esquerda da parede",
+  "Right of the wall": "Direita da parede",
 };

@@ -809,4 +809,11 @@ export default {
   "model.pergola_steel": "बगीचे का स्टील का पेर्गोला",
   "model.bidet": "फ़र्श पर लगा बिडे",
   "model.shower_enclosure": "खुले प्रवेश वाला शावर एनक्लोज़र",
+  "Door swing": "दरवाज़ा खुलने की दिशा",
+  "Hinged on": "कब्ज़ा यहाँ",
+  "Opens toward": "खुलता है इस ओर",
+  "Wall start edge": "दीवार का आरंभ",
+  "Wall end edge": "दीवार का अंत",
+  "Left of the wall": "दीवार के बाएँ",
+  "Right of the wall": "दीवार के दाएँ",
 };
