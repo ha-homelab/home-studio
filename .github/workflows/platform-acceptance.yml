@@ -366,5 +366,4 @@ jobs:
       - name: Require a recorded result from every acceptance lane
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          CAPACITY_BUDGET: '8'
         run: python3 scripts/acceptance-capacity.py

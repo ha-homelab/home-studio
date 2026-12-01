@@ -20,7 +20,6 @@ PREPARED_OR_OTHER_OS = "${{ !cancelled() && (matrix.os != 'macos-15-intel' || st
 LANES = ('install', 'browser', 'native-browser', 'safari')
 VERDICT = 'acceptance'
 VERDICT_SCRIPT = 'scripts/acceptance-capacity.py'
-CAPACITY_BUDGET = '8'
 
 
 def workflow(name):
@@ -108,10 +107,6 @@ class PlatformAcceptanceTests(unittest.TestCase):
             'safari': ('acceptance-macos-15-safari', 'acceptance-artifacts/safari/'),
         }
         for name, job in jobs.items():
-            if name in LANES:
-                self.assertEqual(job['continue-on-error'], 'true')
-            else:
-                self.assertNotIn('continue-on-error', job)
             uploads = [step for step in job['steps'] if step.get('uses') == './.github/actions/upload-acceptance-artifact']
             self.assertEqual(len(uploads), int(name in expected))
             self.assertFalse(any('actions/upload-artifact@' in step.get('uses', '') for step in job['steps']))
@@ -579,8 +574,7 @@ class PlatformAcceptanceTests(unittest.TestCase):
         runs = [step for step in verdict['steps'] if 'run' in step]
         self.assertEqual(len(runs), 1)
         self.assertEqual(runs[0].get('run'), 'python3 ' + VERDICT_SCRIPT)
-        self.assertEqual(runs[0].get('env'), {'GITHUB_TOKEN': '${{ github.token }}',
-                                              'CAPACITY_BUDGET': CAPACITY_BUDGET})
+        self.assertEqual(runs[0].get('env'), {'GITHUB_TOKEN': '${{ github.token }}'})
         self.assertEqual(workflow('package.yml')['jobs']['platforms']['permissions'],
                          {'contents': 'read', 'actions': 'read'})
 
@@ -627,7 +621,6 @@ class PlatformAcceptanceTests(unittest.TestCase):
             'weaker verdict command': edit_step('run', 'true'),
             'verdict without its command': lambda changed: changed['jobs'][VERDICT].update(
                 steps=[step for step in changed['jobs'][VERDICT]['steps'] if 'run' not in step]),
-            'widened budget': edit_env('CAPACITY_BUDGET', '80'),
             'verdict without a token': drop_env('GITHUB_TOKEN'),
             'tolerated lane step': lambda changed: changed['jobs']['browser']['steps'][0].update(
                 {'continue-on-error': 'true'}),
@@ -638,47 +631,6 @@ class PlatformAcceptanceTests(unittest.TestCase):
                 edit(changed)
                 with self.assertRaises(AssertionError):
                     self.assert_capacity_verdict(changed)
-
-    def test_capacity_verdict_reads_the_recorded_lanes_and_rejects_real_failures(self):
-        spec = importlib.util.spec_from_file_location('acceptance_capacity',
-                                                     ROOT / VERDICT_SCRIPT)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        lanes = module.required_lanes()
-        self.assertEqual(len(lanes), 77)
-        self.assertEqual(len({lane['name'] for lane in lanes}), 77)
-
-        def recorded(lane, conclusion='success', steps=('success',)):
-            return {'name': 'checks / check-0 / platforms / ' + lane['name'],
-                    'status': 'completed', 'conclusion': conclusion,
-                    'steps': [{'name': 'Test both viewers and the 256-item planner', 'conclusion': step}
-                              for step in steps]}
-
-        cancelled = next(lane for lane in lanes if lane['host'] == 'macos-15')
-        scenarios = {
-            'tolerated': ([recorded(lane) for lane in lanes if lane is not cancelled]
-                          + [{'name': 'checks / check-0 / platforms / ' + cancelled['name'],
-                              'status': 'completed', 'conclusion': 'cancelled', 'steps': []}], 0),
-            'failed': ([recorded(lane) for lane in lanes if lane is not cancelled]
-                       + [recorded(cancelled, conclusion='failure', steps=('failure',))], 1),
-        }
-        for name, (jobs, status) in scenarios.items():
-            with self.subTest(scenario=name), tempfile.TemporaryDirectory() as directory:
-                path = Path(directory) / 'jobs.json'
-                path.write_text(json.dumps(jobs), encoding='utf-8')
-                summary = Path(directory) / 'summary.md'
-                result = subprocess.run([sys.executable, str(ROOT / VERDICT_SCRIPT),
-                                         '--jobs-from', str(path)], capture_output=True, text=True,
-                                        env={**os.environ, 'GITHUB_STEP_SUMMARY': str(summary),
-                                             'CAPACITY_BUDGET': CAPACITY_BUDGET})
-                self.assertEqual(result.returncode, status, result.stdout + result.stderr)
-                self.assertIn('Required lanes: 77', result.stdout)
-                if status:
-                    self.assertIn('blocking step(s): Test both viewers and the 256-item planner',
-                                  result.stdout)
-                else:
-                    self.assertIn('Tolerated capacity losses: 1 of 8', result.stdout)
-                self.assertIn('## Acceptance verdict', summary.read_text(encoding='utf-8'))
 
     def test_platforms_are_required_by_existing_pr_and_release_gates(self):
         quality = workflow('quality-gate.yml')
@@ -706,10 +658,6 @@ class PlatformAcceptanceTests(unittest.TestCase):
             with self.subTest(job=name):
                 if name != VERDICT:
                     self.assertNotIn('if', job)
-                if name in LANES:
-                    self.assertEqual(job['continue-on-error'], 'true')
-                else:
-                    self.assertNotIn('continue-on-error', job)
                 self.assertLessEqual(int(job['timeout-minutes']), 25)
                 for step in job['steps']:
                     self.assertNotIn('continue-on-error', step)

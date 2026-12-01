@@ -7,11 +7,11 @@ command runs. That is a capacity loss, not a validation result. The acceptance
 workflow keeps those runs from turning the release gate red, so this verdict
 reads the run's recorded jobs and requires a real result from every lane.
 
-Only a job with no recorded steps on a macOS host may be tolerated, because
-macOS arm64 provisioning is the documented capacity constraint. A bounded
-number of such losses is accepted and reported; a started job that failed, a
-loss anywhere else, a missing or ambiguous job, and an exhausted budget all
-fail the verdict. The check fails closed when the run's jobs cannot be read.
+A loss is tolerated only on a macOS host, where arm64 provisioning is the
+documented constraint, and only while another lane on the same host recorded a
+real result. An outage that takes every lane on a host therefore still fails the
+gate, as does a started job that failed, a cancellation after startup, a
+missing or ambiguous job, and an unreadable job list.
 """
 from __future__ import annotations
 
@@ -26,7 +26,6 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
 MANIFEST = SCRIPTS / 'browser-matrix.json'
-DEFAULT_CAPACITY_BUDGET = 8
 API_VERSION = '2022-11-28'
 DISPLAY_NAMES = {
     'install': 'Package and install ({os})',
@@ -75,7 +74,7 @@ def index_jobs(lanes, jobs):
     return indexed
 
 
-def evaluate(lanes, jobs, budget=DEFAULT_CAPACITY_BUDGET):
+def evaluate(lanes, jobs):
     """Split the recorded jobs into real passes, capacity losses and failures."""
     indexed = index_jobs(lanes, jobs)
     passed, capacity, failures = [], [], []
@@ -97,7 +96,7 @@ def evaluate(lanes, jobs, budget=DEFAULT_CAPACITY_BUDGET):
             elif not str(lane['host']).startswith('macos-'):
                 failures.append(f'{name}: never started on {lane["host"]}, which has no known capacity constraint')
             else:
-                capacity.append(f'{name}: never started on {lane["host"]} ({conclusion})')
+                capacity.append({'name': name, 'host': lane['host'], 'conclusion': conclusion})
             continue
         if job.get('status', 'completed') != 'completed':
             failures.append(f'{name}: the job did not complete ({job.get("status")})')
@@ -108,8 +107,10 @@ def evaluate(lanes, jobs, budget=DEFAULT_CAPACITY_BUDGET):
             failures.append(f'{name}: {conclusion}; blocking step(s): {", ".join(blocking) or "unknown"}')
             continue
         passed.append(name)
-    if len(capacity) > budget:
-        failures.append(f'{len(capacity)} never-started lanes exceed the capacity budget of {budget}')
+    recorded_hosts = {lane['host'] for lane in lanes if lane['name'] in set(passed)}
+    for host in sorted({item['host'] for item in capacity}):
+        if host not in recorded_hosts:
+            failures.append(f'{host}: every recorded lane on this host was lost, so the host is not exercised')
     return {'required': len(lanes), 'passed': passed, 'capacity': capacity, 'failures': failures}
 
 
@@ -132,16 +133,17 @@ def fetch_jobs(repository, run_id, token, opener=urllib.request.urlopen):
         page += 1
 
 
-def render(outcome, budget):
+def render(outcome):
     lines = [
         f'- Required lanes: {outcome["required"]}',
         f'- Recorded passes: {len(outcome["passed"])}',
-        f'- Tolerated capacity losses: {len(outcome["capacity"])} of {budget}',
+        f'- Tolerated capacity losses: {len(outcome["capacity"])}',
     ]
     if outcome['capacity']:
         lines.append('')
         lines.append('The gate tolerates these because the runner was never provisioned; re-run the workflow to collect them.')
-        lines.extend(f'  - {item}' for item in outcome['capacity'])
+        lines.extend(f'  - {item["name"]}: never started on {item["host"]} ({item["conclusion"]})'
+                     for item in outcome['capacity'])
     if outcome['failures']:
         lines.append('')
         lines.append('Failures:')
@@ -154,11 +156,7 @@ def main(argv=None):
     parser.add_argument('--manifest', type=Path, default=MANIFEST)
     parser.add_argument('--jobs-from', type=Path,
                         help='Read the recorded jobs from this JSON file instead of the run')
-    parser.add_argument('--budget', type=int, default=None,
-                        help=f'Never-started macOS lanes tolerated per run (default {DEFAULT_CAPACITY_BUDGET})')
     args = parser.parse_args(argv)
-    budget = args.budget if args.budget is not None else int(
-        os.environ.get('CAPACITY_BUDGET', DEFAULT_CAPACITY_BUDGET))
     try:
         lanes = required_lanes(args.manifest)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
@@ -182,12 +180,12 @@ def main(argv=None):
         except (urllib.error.URLError, ValueError, OSError) as error:
             print(f'::error::Cannot read the recorded jobs for this run: {error}')
             return 1
-    outcome = evaluate(lanes, jobs, budget)
+    outcome = evaluate(lanes, jobs)
     for item in outcome['capacity']:
-        print(f'::warning::Tolerated capacity loss: {item}')
+        print(f'::warning::Tolerated capacity loss: {item["name"]} never started on {item["host"]} ({item["conclusion"]})')
     for item in outcome['failures']:
         print(f'::error::{item}')
-    summary = render(outcome, budget)
+    summary = render(outcome)
     print(summary)
     step_summary = os.environ.get('GITHUB_STEP_SUMMARY')
     if step_summary:

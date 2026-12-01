@@ -734,14 +734,16 @@ recorded jobs, expands the reviewed inventory into the same 77 names, and
 requires a real passing execution from every one of them.
 
 Only a lane that recorded no steps on a macOS host is tolerated, because macOS
-arm64 provisioning is the documented capacity constraint; at most eight such
-losses are accepted per run. A started job that failed, a cancellation after
-startup, a never-started Windows or Linux job, a missing or duplicated job, an
-exhausted budget and an unreadable job list all fail the verdict. Tolerated
-lanes are listed in the job summary and as warnings, they collect no acceptance
-evidence, and the workflow must be re-run before those lanes can be claimed.
-No test case, assertion, deadline or browser pin changes; this only stops a
-missing runner from being reported as a failed validation.
+arm64 provisioning is the documented capacity constraint, and only while
+another lane on that same host recorded a real result. Losing every lane on a
+host therefore still fails the verdict, so a systemic macOS outage cannot pass
+with no macOS coverage. A started job that failed, a cancellation after
+startup, a never-started Windows or Linux job, a missing or duplicated job and
+an unreadable job list also fail the verdict. Tolerated lanes are listed in the
+job summary and as warnings, they collect no acceptance evidence, and the
+workflow must be re-run before those lanes can be claimed. No test case,
+assertion, deadline or browser pin changes; this only stops a missing runner
+from being reported as a failed validation.
 
 Artifact names are unique across the 74 browser jobs. A replacement can change
 the artifact ID and ZIP digest, so collectors must bind the final completed
