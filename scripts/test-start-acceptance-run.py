@@ -16,6 +16,8 @@ spec = importlib.util.spec_from_file_location('start_acceptance_run', SCRIPTS / 
 starter = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(starter)
 COMMIT = 'a' * 40
+SINCE = '2026-12-02T00:00:00Z'
+CREATED = '2026-12-02T10:00:00Z'
 
 
 class Opener:
@@ -26,63 +28,73 @@ class Opener:
         self.requests = []
 
     def __call__(self, request, timeout):
-        self.requests.append((request.full_url, request.data))
+        self.requests.append(request.full_url)
         return io.BytesIO(json.dumps(self.pages.pop(0)).encode())
 
 
-def run(title=starter.TITLE.format(commit=COMMIT), status='completed',
-        created='2026-12-02T10:00:00Z', identifier=7):
-    return {'id': identifier, 'display_title': title, 'status': status,
+def run(title=starter.TITLE.format(commit=COMMIT), status='completed', created=CREATED,
+        identifier=7):
+    return {'id': identifier, 'name': title, 'display_title': title, 'status': status,
             'conclusion': 'success', 'created_at': created,
             'html_url': f'https://github.com/o/r/actions/runs/{identifier}'}
+
+
+def wait(opener, **options):
+    settings = {'timeout': 60, 'interval': 0, 'discover': 300,
+                'sleep': lambda _: None, 'opener': opener}
+    settings.update(options)
+    return starter.await_run('owner/repo', COMMIT, 'token', SINCE, **settings)
 
 
 class DispatchTests(unittest.TestCase):
     def test_dispatch_names_the_commit_and_waits_for_its_run(self):
         opener = Opener([{}, {'workflow_runs': [run(status='in_progress')]},
-                         {'workflow_runs': [run(status='in_progress')]},
-                         {'workflow_runs': [run()]}])
-        with unittest.mock.patch.object(starter, 'recorded_runs',
-                                        lambda repository, token, opener=None: []):
-            starter.dispatch('owner/repo', 'feature', COMMIT, 'token', opener=opener)
-        url, body = opener.requests[0]
-        self.assertEqual(url, 'https://api.github.com/repos/owner/repo/actions/workflows/'
-                              'platform-acceptance.yml/dispatches')
-        self.assertEqual(json.loads(body), {'ref': 'feature', 'inputs': {'commit': COMMIT}})
+                         run(status='completed')])
+        starter.dispatch('owner/repo', 'feature', COMMIT, 'token', opener=opener)
+        self.assertEqual(opener.requests[0],
+                         'https://api.github.com/repos/owner/repo/actions/workflows/'
+                         'platform-acceptance.yml/dispatches')
+        outcome = wait(Opener([{'workflow_runs': [run(status='in_progress')]},
+                               run(status='completed')]))
+        self.assertEqual(outcome['status'], 'completed')
 
-    def test_wait_ignores_runs_for_other_commits_and_picks_the_completed_one(self):
+    def test_dispatch_request_carries_the_ref_and_the_commit(self):
+        captured = {}
+
+        class Body(Opener):
+            def __call__(self, request, timeout):
+                captured['body'] = json.loads(request.data)
+                return super().__call__(request, timeout)
+
+        starter.dispatch('owner/repo', 'feature', COMMIT, 'token', opener=Body([{}]))
+        self.assertEqual(captured['body'], {'ref': 'feature', 'inputs': {'commit': COMMIT}})
+
+    def test_wait_ignores_other_commits_and_runs_from_before_the_dispatch(self):
         pages = [
-            {'workflow_runs': [run(title='Cross-platform acceptance for ' + 'b' * 40)]},
-            {'workflow_runs': [run(status='queued')]},
+            {'workflow_runs': [run(title=starter.TITLE.format(commit='b' * 40)),
+                               run(created='2026-12-01T10:00:00Z', identifier=5)]},
+            {'workflow_runs': [run(created=CREATED, identifier=9)]},
             run(status='completed', identifier=9),
         ]
-        outcome = starter.await_run('owner/repo', COMMIT, 'token', timeout=60, interval=0,
-                                    sleep=lambda _: None, opener=Opener(pages))
-        self.assertEqual(outcome['id'], 9)
+        self.assertEqual(wait(Opener(pages))['id'], 9)
 
     def test_completion_comes_from_the_run_itself_not_the_stale_list(self):
         # The list keeps reporting `queued` while the run's jobs already finished.
         pages = [{'workflow_runs': [run(status='queued')]}, run(status='completed')]
-        outcome = starter.await_run('owner/repo', COMMIT, 'token', timeout=60, interval=0,
-                                    sleep=lambda _: None, opener=Opener(pages))
-        self.assertEqual(outcome['status'], 'completed')
+        self.assertEqual(wait(Opener(pages))['status'], 'completed')
 
     def test_wait_fails_when_the_run_never_completes(self):
         clock = iter([0, 1, 61])
-        opener = Opener([{'workflow_runs': [run()]}, run(status='in_progress'),
-                         run(status='in_progress')])
+        pages = [{'workflow_runs': [run()]}, run(status='in_progress'), run(status='in_progress')]
         with self.assertRaises(TimeoutError) as caught:
-            starter.await_run('owner/repo', COMMIT, 'token', timeout=60, interval=0,
-                              clock=lambda: next(clock), sleep=lambda _: None, opener=opener)
+            wait(Opener(pages), clock=lambda: next(clock))
         self.assertIn('did not complete', str(caught.exception))
 
     def test_wait_stops_early_when_no_run_appears(self):
         clock = iter([0, 1, 301])
-        opener = Opener([{'workflow_runs': []}, {'workflow_runs': []}])
+        pages = [{'workflow_runs': []}, {'workflow_runs': []}]
         with self.assertRaises(TimeoutError) as caught:
-            starter.await_run('owner/repo', COMMIT, 'token', timeout=4200, interval=0,
-                              discover=300, clock=lambda: next(clock), sleep=lambda _: None,
-                              opener=opener)
+            wait(Opener(pages), timeout=4200, clock=lambda: next(clock))
         self.assertIn('never appeared', str(caught.exception))
 
     def test_command_writes_the_run_id_and_rejects_a_stale_run(self):

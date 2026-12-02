@@ -45,9 +45,12 @@ def dispatch(repository, reference, commit, token, opener=urllib.request.urlopen
 
 
 def recorded_runs(repository, token, opener=urllib.request.urlopen):
-    """List dispatched acceptance runs, newest first."""
-    url = (f'{API}/repos/{repository}/actions/workflows/{WORKFLOW}/runs'
-           '?event=workflow_dispatch&per_page=50')
+    """List this workflow's runs, newest first.
+
+    The `event` filter hides runs started with the workflow token, so the caller
+    selects them by dispatch time instead.
+    """
+    url = f'{API}/repos/{repository}/actions/workflows/{WORKFLOW}/runs?per_page=50'
     return request(url, token, None, opener).get('workflow_runs') or []
 
 
@@ -56,17 +59,18 @@ def run_detail(repository, run_id, token, opener=urllib.request.urlopen):
     return request(f'{API}/repos/{repository}/actions/runs/{run_id}', token, None, opener)
 
 
-def await_run(repository, commit, token, timeout, interval=20, discover=300,
+def await_run(repository, commit, token, since, timeout, interval=20, discover=300,
               clock=time.monotonic, sleep=time.sleep, opener=urllib.request.urlopen):
-    """Wait for the run started for this commit, and for it to complete."""
+    """Wait for the run this dispatch started, and for it to complete."""
     title = TITLE.format(commit=commit)
     deadline, discover_by, found = clock() + timeout, clock() + discover, None
     while True:
         if found is None:
             started = [run for run in recorded_runs(repository, token, opener)
-                       if title in (run.get('name'), run.get('display_title'))]
+                       if title in (run.get('name'), run.get('display_title'))
+                       and (run.get('created_at') or '') >= since]
             if started:
-                found = max(started, key=lambda item: item.get('created_at') or '')['id']
+                found = max(started, key=lambda item: item['created_at'])['id']
             elif clock() >= discover_by:
                 raise TimeoutError(f'the acceptance run for {commit} never appeared')
         if found is not None:
@@ -100,14 +104,14 @@ def main(argv=None):
     since = (datetime.now(timezone.utc) - timedelta(seconds=60)).isoformat().replace('+00:00', 'Z')
     try:
         dispatch(args.repository, args.ref, args.commit, token)
-        run = await_run(args.repository, args.commit, token, args.timeout, args.interval,
-                        discover=args.discover)
+        run = await_run(args.repository, args.commit, token, since, args.timeout,
+                        args.interval, discover=args.discover)
     except (urllib.error.URLError, ValueError, OSError, TimeoutError) as error:
         print(f'::error::Cannot start or read the acceptance run for {args.commit}: {error}')
         return 1
     if (run.get('created_at') or '') < since:
-        print(f'::error::The newest acceptance run for {args.commit} is older than this '
-              'dispatch, so it cannot be read as this run\'s result')
+        print(f'::error::Acceptance run {run.get("id")} for {args.commit} is older than this '
+              'dispatch, so it cannot be its result')
         return 1
     print(f'Acceptance run {run.get("id")} for {args.commit}: {run.get("html_url")}')
     if args.output:
