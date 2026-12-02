@@ -89,9 +89,9 @@ def main(argv=None):
                         help='Commit the matrix must test (defaults to GITHUB_SHA)')
     parser.add_argument('--ref', default=os.environ.get('DISPATCH_REF', ''),
                         help='Existing branch or tag the workflow file is dispatched from')
-    parser.add_argument('--timeout', type=int, default=4200,
+    parser.add_argument('--timeout', type=int, default=6000,
                         help='Seconds to wait for the dispatched run')
-    parser.add_argument('--discover', type=int, default=300,
+    parser.add_argument('--discover', type=int, default=600,
                         help='Seconds to wait for the dispatched run to appear')
     parser.add_argument('--interval', type=int, default=20)
     parser.add_argument('--output', default=os.environ.get('GITHUB_OUTPUT', ''))

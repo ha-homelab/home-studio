@@ -65,7 +65,9 @@ def assert_isolated_acceptance(package, acceptance):
     job = package['jobs']['platforms']
     assert 'uses' not in job, job.get('uses')
     assert job['permissions'] == {'contents': 'read', 'actions': 'write'}, job['permissions']
-    assert int(job['timeout-minutes']) >= 60, job['timeout-minutes']
+    # The job waits up to 100 minutes for the dispatched run and ten more for it
+    # to appear or finalise, so its own limit must stay above that.
+    assert int(job['timeout-minutes']) == 120, job['timeout-minutes']
     steps = [step for step in job['steps'] if 'run' in step]
     assert [step['run'].strip() for step in steps] == [
         'python3 scripts/start-acceptance-run.py --commit "$GITHUB_SHA" --output "$GITHUB_OUTPUT"',

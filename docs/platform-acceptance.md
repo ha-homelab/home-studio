@@ -85,7 +85,7 @@ Before browser tooling is installed, these three Intel rows run
 GitHub Actions, a GitHub-hosted runner, macOS runner OS, Python on Darwin, and
 x86_64 architecture. It records Spotlight status, disables indexing once, and
 verifies that exactly the original volumes report disabled indexing. Commands
-have 15-second limits and bounded output; any unsupported host, command failure,
+have one-minute limits and bounded output; any unsupported host, command failure,
 unknown status or changed volume inventory fails preparation and prevents the
 browser suites from running. The existing artifact retains `runner-environment/`
 receipts even on failure. This changes only the disposable CI host: it does not
@@ -734,7 +734,8 @@ verdict` job green, and `CI gate` still failing with `check-0: abandoned`.
 The matrix therefore runs outside the required call tree. The `platforms` job in
 `package.yml` starts `platform-acceptance.yml` as its own dispatched run for the
 exact commit under test, waits for that run, and judges its recorded jobs with
-`scripts/acceptance-capacity.py --run-id`. The dispatched run is named
+`scripts/acceptance-capacity.py --run-id`, waiting up to 100 minutes for that run
+and ten minutes for it to appear. The dispatched run is named
 `Cross-platform acceptance for <commit>`, is serialized per commit, and checks
 out that commit explicitly, so its evidence belongs to the tested tree rather
 than to whatever the branch tip becomes later. A cancelled lane stays inside

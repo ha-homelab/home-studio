@@ -34,7 +34,7 @@ class IntelPreparationTests(unittest.TestCase):
     def run_preparation(self, results=None):
         results = results if results is not None else [ENABLED, DISABLED, DISABLED]
         def run(command, **kwargs):
-            self.assertEqual(kwargs['timeout'], 15)
+            self.assertEqual(kwargs['timeout'], 60)
             self.assertEqual(kwargs['env']['LC_ALL'], 'C')
             self.assertFalse(kwargs['check'])
             value = results[run.calls]
@@ -59,7 +59,7 @@ class IntelPreparationTests(unittest.TestCase):
         for name, command in zip(receipt['commands'], (STATUS, DISABLE, STATUS)):
             record = json.loads((self.output / name).read_text())
             self.assertEqual(record['command'], command)
-            self.assertEqual(record['timeoutSeconds'], 15)
+            self.assertEqual(record['timeoutSeconds'], 60)
             self.assertEqual(record['exitCode'], 0)
 
     def test_already_disabled_is_valid_but_still_verified(self):
@@ -105,7 +105,7 @@ class IntelPreparationTests(unittest.TestCase):
 
     def test_timeout_and_launch_error_fail_without_sensitive_exception_text(self):
         for error in (OSError('private exception'), subprocess.TimeoutExpired(
-                'private command', 15, output=b'partial', stderr=b'error')):
+                'private command', 60, output=b'partial', stderr=b'error')):
             with self.subTest(error=type(error).__name__):
                 code, receipt, mocked = self.run_preparation([ENABLED, error])
                 self.assertEqual(code, 1)
