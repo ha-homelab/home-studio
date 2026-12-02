@@ -74,6 +74,22 @@ Explicit beta/RC requests still reject an occupied base; nightlies are unchanged
    qualification at the RC's source revision, retained evidence and every asset.
    Missing or expired evidence requires a new RC.
 
+A failed-only rerun (`gh run rerun --failed`) publishes from the previous attempt
+of the same run. Each artifact is collected from its newest attempt of that run,
+so the packages, receipts and successful jobs an earlier attempt produced can
+complete the current one. The run, source commit, version plan and repository
+are still verified, and an earlier attempt of another run or a later attempt of
+this one never qualifies. Re-run all jobs when a fresh build of every input is
+required.
+
+To verify a partial restart end to end, dispatch a disposable nightly, cancel the
+pipeline run as soon as its `candidate` job starts, then run `gh run rerun --failed`.
+The new attempt runs only that job: the `candidate` download log names
+`release-assets*-run-<run_id>-attempt-<earlier attempt>`, and the published
+`release-inputs-package.json` still records that attempt in `producer.run_attempt`.
+Delete the check release afterwards with
+`gh release delete <tag> --cleanup-tag --yes`.
+
 The release CLI has no force-publish, replace-tag or skip-checks option. A later
 policy edit cannot retroactively qualify an older RC. Build artifact retention is declared by
 each build adapter (currently 14 or 30 days across the fleet);
@@ -138,6 +154,7 @@ does not substitute for acceptance of the selected RC.
 
 - Release ZIPs contain only the reviewed public website/compiler inventory and fictional examples. Personal project.json, generated homes and credentials are excluded.
 - GitHub Pages remains an independent existing deployment workflow. Offline geometry fuzzing does not establish Home Assistant or physical device acceptance.
+- The configured release-note file remains a full-validation input so its current release section, upgrade notes and security notes are checked.
 
 Local checks run all commands in `local_checks`; missing toolchains, container
 runtimes or credentials are failures, not successful skips. They help reproduce
@@ -155,19 +172,3 @@ the runbook. The README links here rather than duplicating the release procedure
 ## Release-candidate fuzzing
 
 Every RC must pass bounded, network-isolated fuzz campaigns against the exact candidate source. The release inventory includes the report and its version-plan receipt. PRs, betas, nightlies and stable builds do not run these campaigns; stable qualification verifies the accepted RC evidence. See [the shared fuzzing contract](docs/rc-fuzzing.md) and this project's `.github/fuzz.json` for targets and budgets.
-
-## Native integration asset
-
-The release build also produces `home_floorplan.zip` and its SHA-256 checksum.
-This is the plan-free HACS/manual integration, with the shared editor and
-compiler bundled from the same source revision. It is distinct from
-`home-studio-VERSION.zip`, the portable source toolkit. The native ZIP's
-`manifest.json` is checked against the frozen release version before staging.
-Both assets must be carried through beta, RC and stable promotion together.
-Never include a generated household plan, `.storage`, local configuration or
-private adapters in either public asset.
-
-The package gate runs native draft/publication tests and real Home Assistant
-Core compatibility tests. The latter use a temporary configuration and no
-listening server or physical devices; they do not replace testing installation
-and use on a supported Home Assistant instance.
