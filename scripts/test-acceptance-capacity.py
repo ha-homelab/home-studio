@@ -153,6 +153,38 @@ class RecordedFailureTests(unittest.TestCase):
         self.assertIn('did not complete', incomplete['failures'][0])
 
 
+class SettledStepTests(unittest.TestCase):
+    def pending_job(self, name):
+        job = passing_job(name)
+        job['steps'] = [{'name': 'Test both viewers and the 256-item planner', 'conclusion': None}]
+        return job
+
+    def test_unfinalised_steps_are_not_a_verdict(self):
+        lanes = capacity.required_lanes()[:1]
+        kind, detail = capacity.classify([self.pending_job(lanes[0]['name'])])
+        self.assertEqual(kind, 'pending')
+        self.assertIn('not final yet', detail)
+        self.assertFalse(capacity.final(lanes, [self.pending_job(lanes[0]['name'])]))
+
+    def test_verdict_waits_for_steps_to_finalise(self):
+        lanes = capacity.required_lanes()[:1]
+        pages = [[self.pending_job(lanes[0]['name'])], [passing_job(lanes[0]['name'])]]
+        settled = capacity.settle(lanes, pages[0], lambda: pages[1], timeout=60, interval=0,
+                                  clock=lambda: 0, sleep=lambda _: None)
+        self.assertTrue(capacity.final(lanes, settled))
+        self.assertEqual(capacity.evaluate(lanes, settled)['failures'], [])
+
+    def test_steps_that_never_finalise_fail_closed(self):
+        lanes = capacity.required_lanes()[:1]
+        clock = iter([0, 61])
+        settled = capacity.settle(lanes, [self.pending_job(lanes[0]['name'])],
+                                  lambda: [self.pending_job(lanes[0]['name'])], timeout=60,
+                                  interval=0, clock=lambda: next(clock), sleep=lambda _: None)
+        outcome = capacity.evaluate(lanes, settled)
+        self.assertEqual(len(outcome['failures']), 1)
+        self.assertIn('not final yet', outcome['failures'][0])
+
+
 class RunReaderTests(unittest.TestCase):
     def test_pagination_reads_every_recorded_job(self):
         pages = {1: {'jobs': [{'name': str(index)} for index in range(100)]},

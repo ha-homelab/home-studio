@@ -763,7 +763,10 @@ from being reported as a failed validation.
 
 The evidence is the recorded steps, not the job result: `continue-on-error`
 reports the job as successful to `needs` and can do the same in the API, while
-a recorded step keeps its real conclusion. That is also why the gate judges the
+a recorded step keeps its real conclusion. GitHub finalises those step results a
+short time after a job completes, so the verdict re-reads the run until every
+required lane has a final result, bounded at five minutes, instead of reading a
+step that has no result yet as a failure. That is also why the gate judges the
 dispatched run from its jobs rather than from its conclusion: the run's own
 verdict can tolerate a documented loss, and a real failing step still fails.
 

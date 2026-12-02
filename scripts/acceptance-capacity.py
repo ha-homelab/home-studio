@@ -10,7 +10,9 @@ and judges it here instead of inheriting a cancellation from it.
 
 Step results are the evidence because `continue-on-error` hides a job result
 from `needs` and can hide it from the job's own conclusion, while the recorded
-steps keep their real result.
+steps keep their real result. GitHub finalises those step results a short time
+after a job completes, so a step without a result yet is waited for instead of
+being read as a failure.
 
 In the release gate a loss is tolerated only on a macOS host, where arm64
 provisioning is the documented constraint, and only while another lane on the
@@ -30,6 +32,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -109,6 +112,8 @@ def classify(matches):
         return 'failed', f'the job did not complete ({job.get("status")})'
     steps = job.get('steps') or []
     if steps:
+        if any(not step.get('conclusion') for step in steps):
+            return 'pending', 'the job\'s step results are not final yet'
         blocked = [step.get('name') or 'unnamed step' for step in steps
                    if step.get('conclusion') not in PASSING_STEP_RESULTS]
         if blocked:
@@ -117,6 +122,22 @@ def classify(matches):
     if job.get('conclusion') not in LOST_JOB_CONCLUSIONS:
         return 'failed', f'no steps recorded but the job concluded {job.get("conclusion")}'
     return 'lost', job.get('conclusion')
+
+
+def final(lanes, jobs):
+    """Report whether every required lane already has a final step result."""
+    indexed = index_jobs(lanes, jobs)
+    return all(classify(indexed[lane['name']])[0] != 'pending' for lane in lanes)
+
+
+def settle(lanes, jobs, read, timeout=300, interval=15, clock=time.monotonic,
+           sleep=time.sleep):
+    """Re-read the recorded jobs until every required lane has a final result."""
+    deadline = clock() + timeout
+    while not final(lanes, jobs) and clock() < deadline:
+        sleep(interval)
+        jobs = read()
+    return jobs
 
 
 def evaluate(lanes, jobs, tolerate_lost=True):
@@ -129,6 +150,8 @@ def evaluate(lanes, jobs, tolerate_lost=True):
         if kind == 'passed':
             passed.append(name)
         elif kind == 'failed':
+            failures.append(f'{name}: {detail}')
+        elif kind == 'pending':
             failures.append(f'{name}: {detail}')
         elif not tolerate_lost:
             failures.append(f'{name}: {host or "the runner"} was never provisioned ({detail}), '
@@ -187,6 +210,9 @@ def main(argv=None):
                         help='Read the recorded jobs from this JSON file instead of the run')
     parser.add_argument('--run-id', default=os.environ.get('GITHUB_RUN_ID', ''),
                         help='Run to judge when it is not the current one')
+    parser.add_argument('--settle-timeout', type=int, default=300,
+                        help='Seconds to wait for step results to become final')
+    parser.add_argument('--settle-interval', type=int, default=15)
     args = parser.parse_args(argv)
     configured = os.environ.get('REQUIRED_LANES', '').strip()
     try:
@@ -197,24 +223,23 @@ def main(argv=None):
     if not lanes:
         print('::error::No required lanes were configured')
         return 1
-    if args.jobs_from is not None:
-        try:
-            jobs = json.loads(args.jobs_from.read_text(encoding='utf-8'))
-        except (OSError, ValueError) as error:
-            print(f'::error::Cannot read the recorded jobs: {error}')
-            return 1
-    else:
-        repository = os.environ.get('GITHUB_REPOSITORY', '')
-        run_id = str(args.run_id)
-        token = os.environ.get('GITHUB_TOKEN', '')
-        if not repository or not run_id.isdigit() or not token:
-            print('::error::GITHUB_REPOSITORY, GITHUB_RUN_ID and GITHUB_TOKEN are required to read the run')
-            return 1
-        try:
-            jobs = fetch_jobs(repository, int(run_id), token)
-        except (urllib.error.URLError, ValueError, OSError) as error:
-            print(f'::error::Cannot read the recorded jobs for this run: {error}')
-            return 1
+    repository = os.environ.get('GITHUB_REPOSITORY', '')
+    run_id = str(args.run_id)
+    token = os.environ.get('GITHUB_TOKEN', '')
+    if args.jobs_from is None and (not repository or not run_id.isdigit() or not token):
+        print('::error::GITHUB_REPOSITORY, GITHUB_RUN_ID and GITHUB_TOKEN are required to read the run')
+        return 1
+
+    def read_jobs():
+        if args.jobs_from is not None:
+            return json.loads(args.jobs_from.read_text(encoding='utf-8'))
+        return fetch_jobs(repository, int(run_id), token)
+
+    try:
+        jobs = settle(lanes, read_jobs(), read_jobs, args.settle_timeout, args.settle_interval)
+    except (urllib.error.URLError, ValueError, OSError) as error:
+        print(f'::error::Cannot read the recorded jobs for this run: {error}')
+        return 1
     outcome = evaluate(lanes, jobs, tolerate_lost=not configured)
     for item in outcome['capacity']:
         print(f'::warning::Tolerated capacity loss: {item["name"]} never started on {item["host"]} ({item["conclusion"]})')
