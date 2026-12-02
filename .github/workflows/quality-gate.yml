@@ -6,6 +6,9 @@ concurrency:
 'on':
   pull_request: {}
   merge_group: {}
+  # A lost runner leaves a reported lane unvalidated, and the documented recovery
+  # is to re-run the gate without a new commit.
+  workflow_dispatch: {}
   workflow_call:
     inputs:
       force-full:
@@ -45,7 +48,7 @@ jobs:
     uses: ./.github/workflows/package.yml
     permissions:
       contents: read
-      actions: read
+      actions: write
     needs:
       - scope
       - workflow-contracts
