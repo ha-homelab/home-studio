@@ -37,7 +37,9 @@ def assert_observation_verdict(document):
     """Assert the weekly observation keeps a blocking verdict for its one lane."""
     safari = document['jobs']['safari']
     assert document['permissions'] == {'contents': 'read'}, document['permissions']
-    assert safari.get('continue-on-error') == 'true', safari.get('continue-on-error')
+    # A real Safari failure must show in the job itself; the verdict adds the
+    # lost-runner result that no job conclusion can carry.
+    assert 'continue-on-error' not in safari, safari.get('continue-on-error')
     assert 'if' not in safari, safari.get('if')
     verdict = document['jobs'].get('verdict') or {}
     assert verdict.get('needs') in ('safari', ['safari']), verdict.get('needs')
@@ -901,7 +903,7 @@ class PlatformAcceptanceTests(unittest.TestCase):
             return document['jobs']['verdict']['steps'][-1]
 
         mutations = {
-            'lane tolerance removed': lambda document: document['jobs']['safari'].__setitem__('continue-on-error', 'false'),
+            'lane result masked': lambda document: document['jobs']['safari'].__setitem__('continue-on-error', 'true'),
             'job conditional added': lambda document: document['jobs']['safari'].__setitem__('if', '${{ false }}'),
             'verdict made non-blocking': lambda document: document['jobs']['verdict'].__setitem__('if', '${{ false }}'),
             'verdict detached from the lane': lambda document: document['jobs']['verdict'].__setitem__('needs', []),

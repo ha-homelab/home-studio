@@ -4,17 +4,19 @@
 A GitHub-hosted runner that is never provisioned produces a job that never
 starts: it records no steps and finishes cancelled before any acceptance
 command runs. That is a capacity loss, not a validation result. The acceptance
-workflows keep those runs from turning the release gate red, so this verdict
-reads the run's recorded steps and requires them to have passed.
+workflow keeps those jobs from turning the required gate red so this verdict
+can decide from the recorded steps instead.
 
 Step results are the evidence because `continue-on-error` hides a job result
 from `needs` and can hide it from the job's own conclusion, while the recorded
-steps keep their real result. In the release gate a loss is tolerated only on a
-macOS host, where arm64 provisioning is the documented constraint, and only
-while another lane on the same host recorded a real pass, so an outage that
-takes a whole host still fails. A single-lane observation configures its one
-required job instead of the release inventory, and there no sibling lane exists
-to compare against.
+steps keep their real result.
+
+In the release gate a loss is tolerated only on a macOS host, where arm64
+provisioning is the documented constraint, and only while another lane on the
+same host recorded a real pass, so an outage that takes a whole host still
+fails. A lane configured through `REQUIRED_LANES` never tolerates a loss: a
+single weekly observation with no recorded result has observed nothing, so
+reporting it green would erase the signal it exists to provide.
 
 Any lane whose recorded step did not pass, a missing or ambiguous job, and an
 unreadable job list always fail.
@@ -59,17 +61,17 @@ def required_lanes(manifest_path=MANIFEST):
     expander = _expander()
     manifest = expander.load_manifest(Path(manifest_path))
     rows = expander.expand(manifest)
-    lanes = [{'lane': 'install', 'host': host,
-              'name': DISPLAY_NAMES['install'].format(os=host)}
-             for host in manifest['platforms']]
-    for lane in ('browser', 'native-browser'):
-        lanes.extend({'lane': lane, 'host': row['os'],
-                      'name': DISPLAY_NAMES[lane].format(os=row['os'], id=row['id'])}
-                     for row in rows['browser' if lane == 'browser' else 'native']['include'])
-    lanes.extend({'lane': 'safari', 'host': host,
-                  'name': DISPLAY_NAMES['safari'].format(os=host)}
-                 for host in manifest['safari'])
-    return lanes
+    install = [{'lane': 'install', 'host': host, 'name': DISPLAY_NAMES['install'].format(os=host)}
+               for host in manifest['platforms']]
+    browser = [{'lane': 'browser', 'host': row['os'],
+                'name': DISPLAY_NAMES['browser'].format(os=row['os'], id=row['id'])}
+               for row in rows['browser']['include']]
+    native = [{'lane': 'native-browser', 'host': row['os'],
+               'name': DISPLAY_NAMES['native-browser'].format(os=row['os'], id=row['id'])}
+              for row in rows['native']['include']]
+    safari = [{'lane': 'safari', 'host': host, 'name': DISPLAY_NAMES['safari'].format(os=host)}
+              for host in manifest['safari']]
+    return install + browser + native + safari
 
 
 def named_lanes(value):
@@ -95,43 +97,48 @@ def index_jobs(lanes, jobs):
     return indexed
 
 
-def evaluate(lanes, jobs, host_coverage=True):
+def classify(matches):
+    """Return `passed`, `lost` or `failed` for one lane and an explanation."""
+    if not matches:
+        return 'failed', 'no recorded job for this required lane'
+    if len(matches) > 1:
+        return 'failed', f'{len(matches)} recorded jobs, so no single result can be attributed'
+    job = matches[0]
+    if job.get('status', 'completed') != 'completed':
+        return 'failed', f'the job did not complete ({job.get("status")})'
+    steps = job.get('steps') or []
+    if steps:
+        blocked = [step.get('name') or 'unnamed step' for step in steps
+                   if step.get('conclusion') not in PASSING_STEP_RESULTS]
+        if blocked:
+            return 'failed', f'recorded step(s) did not pass: {", ".join(blocked)}'
+        return 'passed', ''
+    if job.get('conclusion') not in LOST_JOB_CONCLUSIONS:
+        return 'failed', f'no steps recorded but the job concluded {job.get("conclusion")}'
+    return 'lost', job.get('conclusion')
+
+
+def evaluate(lanes, jobs, tolerate_lost=True):
     """Split the recorded jobs into real passes, capacity losses and failures."""
     indexed = index_jobs(lanes, jobs)
     passed, capacity, failures = [], [], []
     for lane in lanes:
-        name = lane['name']
-        matches = indexed[name]
-        if not matches:
-            failures.append(f'{name}: no recorded job for this required lane')
-            continue
-        if len(matches) > 1:
-            failures.append(f'{name}: {len(matches)} recorded jobs, so no single result can be attributed')
-            continue
-        job = matches[0]
-        if job.get('status', 'completed') != 'completed':
-            failures.append(f'{name}: the job did not complete ({job.get("status")})')
-            continue
-        steps = job.get('steps') or []
-        if not steps:
-            if job.get('conclusion') not in LOST_JOB_CONCLUSIONS:
-                failures.append(f'{name}: no steps recorded but the job concluded {job.get("conclusion")}')
-            elif not str(lane['host']).startswith('macos-'):
-                failures.append(f'{name}: never started on {lane["host"]}, which has no known capacity constraint')
-            else:
-                capacity.append({'name': name, 'host': lane['host'], 'conclusion': job.get('conclusion')})
-            continue
-        blocked = [step.get('name') or 'unnamed step' for step in steps
-                   if step.get('conclusion') not in PASSING_STEP_RESULTS]
-        if blocked:
-            failures.append(f'{name}: recorded step(s) did not pass: {", ".join(blocked)}')
-            continue
-        passed.append(name)
-    if host_coverage:
-        recorded_hosts = {lane['host'] for lane in lanes if lane['name'] in set(passed)}
-        for host in sorted({item['host'] for item in capacity}):
-            if host not in recorded_hosts:
-                failures.append(f'{host}: every recorded lane on this host was lost, so the host is not exercised')
+        name, host = lane['name'], lane['host']
+        kind, detail = classify(indexed[name])
+        if kind == 'passed':
+            passed.append(name)
+        elif kind == 'failed':
+            failures.append(f'{name}: {detail}')
+        elif not tolerate_lost:
+            failures.append(f'{name}: {host or "the runner"} was never provisioned ({detail}), '
+                            'so this lane recorded no result; re-run the workflow')
+        elif not str(host).startswith('macos-'):
+            failures.append(f'{name}: never started on {host}, which has no known capacity constraint')
+        else:
+            capacity.append({'name': name, 'host': host, 'conclusion': detail})
+    exercised = {lane['host'] for lane in lanes if lane['name'] in passed}
+    for host in sorted({item['host'] for item in capacity} - exercised):
+        failures.append(f'{host}: every recorded lane on this host was lost, so the host is not exercised')
     return {'required': len(lanes), 'passed': passed, 'capacity': capacity, 'failures': failures}
 
 
@@ -178,9 +185,9 @@ def main(argv=None):
     parser.add_argument('--jobs-from', type=Path,
                         help='Read the recorded jobs from this JSON file instead of the run')
     args = parser.parse_args(argv)
-    configured = os.environ.get('REQUIRED_LANES', '')
+    configured = os.environ.get('REQUIRED_LANES', '').strip()
     try:
-        lanes = named_lanes(configured) if configured.strip() else required_lanes(args.manifest)
+        lanes = named_lanes(configured) if configured else required_lanes(args.manifest)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         print(f'::error::Cannot read the required acceptance inventory: {error}')
         return 1
@@ -205,7 +212,7 @@ def main(argv=None):
         except (urllib.error.URLError, ValueError, OSError) as error:
             print(f'::error::Cannot read the recorded jobs for this run: {error}')
             return 1
-    outcome = evaluate(lanes, jobs, host_coverage=not configured.strip())
+    outcome = evaluate(lanes, jobs, tolerate_lost=not configured)
     for item in outcome['capacity']:
         print(f'::warning::Tolerated capacity loss: {item["name"]} never started on {item["host"]} ({item["conclusion"]})')
     for item in outcome['failures']:

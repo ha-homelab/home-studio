@@ -227,24 +227,30 @@ class ConfiguredLaneTests(unittest.TestCase):
         self.assertEqual(capacity.named_lanes(self.NAME + '\n'),
                          [{'lane': 'required', 'host': 'macos-15', 'name': self.NAME}])
 
-    def test_named_lane_without_a_host_is_unconstrained(self):
+    def test_named_lane_without_a_host_is_still_named(self):
         self.assertEqual(capacity.named_lanes('Some lane without a host')[0]['host'], '')
+        lanes = capacity.named_lanes('Some lane without a host')
+        lost = {'name': 'Some lane without a host', 'status': 'completed',
+                'conclusion': 'cancelled', 'steps': []}
+        self.assertEqual(len(capacity.evaluate(lanes, [lost], tolerate_lost=False)['failures']), 1)
 
     def test_configured_lane_records_a_real_pass(self):
         lanes = capacity.named_lanes(self.NAME)
         job = {'name': self.NAME, 'status': 'completed', 'conclusion': 'success',
                'steps': [{'name': 'Test installed Safari with both viewers and the 256-item planner',
                           'conclusion': 'success'}]}
-        outcome = capacity.evaluate(lanes, [job], host_coverage=False)
+        outcome = capacity.evaluate(lanes, [job], tolerate_lost=False)
         self.assertEqual(outcome['failures'], [])
         self.assertEqual(outcome['passed'], [self.NAME])
 
-    def test_solitary_lost_lane_is_tolerated_without_host_coverage(self):
+    def test_configured_lane_never_tolerates_a_lost_runner(self):
         lanes = capacity.named_lanes(self.NAME)
         job = {'name': self.NAME, 'status': 'completed', 'conclusion': 'cancelled', 'steps': []}
-        outcome = capacity.evaluate(lanes, [job], host_coverage=False)
-        self.assertEqual(outcome['failures'], [])
-        self.assertEqual(len(outcome['capacity']), 1)
+        outcome = capacity.evaluate(lanes, [job], tolerate_lost=False)
+        self.assertEqual(outcome['capacity'], [])
+        self.assertEqual(len(outcome['failures']), 1)
+        self.assertIn('was never provisioned (cancelled)', outcome['failures'][0])
+        self.assertIn('re-run the workflow', outcome['failures'][0])
 
     def test_solitary_loss_still_fails_while_the_host_rule_applies(self):
         lanes = capacity.named_lanes(self.NAME)
@@ -252,17 +258,22 @@ class ConfiguredLaneTests(unittest.TestCase):
         outcome = capacity.evaluate(lanes, [job])
         self.assertIn('every recorded lane on this host was lost', outcome['failures'][0])
 
-    def test_configured_lane_command_tolerates_a_lost_runner(self):
+    def test_configured_lane_command_fails_when_the_observation_did_not_run(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'jobs.json'
             path.write_text(json.dumps([{'name': self.NAME, 'status': 'completed',
                                          'conclusion': 'cancelled', 'steps': []}]), encoding='utf-8')
+            summary = Path(directory) / 'summary.md'
             result = subprocess.run([sys.executable, str(SCRIPTS / 'acceptance-capacity.py'),
                                      '--jobs-from', str(path)], capture_output=True, text=True,
-                                    env={**os.environ, 'REQUIRED_LANES': self.NAME})
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                                    env={**os.environ, 'REQUIRED_LANES': self.NAME,
+                                         'GITHUB_STEP_SUMMARY': str(summary)})
+            written = summary.read_text(encoding='utf-8')
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn('Required lanes: 1', result.stdout)
-        self.assertIn('Tolerated capacity losses: 1', result.stdout)
+        self.assertIn('Recorded passes: 0', result.stdout)
+        self.assertIn('macos-15 was never provisioned (cancelled)', result.stdout)
+        self.assertIn(self.NAME, written)
 
 
 if __name__ == '__main__':

@@ -22,9 +22,6 @@ jobs:
     name: Safari (${{ inputs.runner || 'macos-15' }}, installed stable observation)
     runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 25
-    # A runner that is never provisioned reports cancelled before any step runs.
-    # The verdict below is the blocking result and requires a recorded pass.
-    continue-on-error: true
     env:
       PYTHONUTF8: '1'
     steps:
@@ -60,6 +57,9 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # A runner that is never provisioned reports cancelled before any step runs.
+  # This verdict requires a recorded observation, so a lost runner fails the
+  # weekly run instead of leaving it green with nothing observed.
   verdict:
     name: Observation verdict
     needs: safari
