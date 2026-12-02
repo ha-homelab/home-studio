@@ -53,8 +53,32 @@ jobs:
         run: python scripts/test-ha-neighborhood.py
       - name: Verify native AI authentication, session boundaries and cancellation
         run: python scripts/test-ha-ai.py
+  # The matrix runs as its own dispatched run: a lane cancelled for lack of a
+  # runner would otherwise propagate to this job as a non-success result and
+  # keep the required gate red. This job starts that run for this exact commit,
+  # waits for it, and judges its recorded steps.
   platforms:
-    uses: ./.github/workflows/platform-acceptance.yml
+    name: Cross-platform acceptance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Start the isolated acceptance run for this commit
+        id: acceptance
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DISPATCH_REF: ${{ github.head_ref || github.ref_name }}
+        run: python3 scripts/start-acceptance-run.py --commit "$GITHUB_SHA" --output "$GITHUB_OUTPUT"
+      - name: Require a recorded result from every acceptance lane
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ACCEPTANCE_RUN_ID: ${{ steps.acceptance.outputs.run-id }}
+        run: python3 scripts/acceptance-capacity.py --run-id "$ACCEPTANCE_RUN_ID"
   i18n:
     name: Language switching and project preservation
     runs-on: ubuntu-latest

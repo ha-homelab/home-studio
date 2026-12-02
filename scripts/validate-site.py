@@ -155,6 +155,7 @@ REPO_FILES = (
               'scripts/test-native-draw-diagnostic.py', 'scripts/test-native-draw-diagnostic.cjs',
               'scripts/test-safari-acceptance.py', 'scripts/test-safari-tooling.py',
               'scripts/browser-matrix.json', 'scripts/browser-matrix.py',
+              'scripts/acceptance-capacity.py', 'scripts/test-acceptance-capacity.py',
               'scripts/setup-browser-toolchain.py', 'scripts/setup-chrome-for-testing.py',
               'scripts/install-browser-with-retry.py', 'scripts/test-browser-install.py',
               'scripts/test-browser-matrix.py',
