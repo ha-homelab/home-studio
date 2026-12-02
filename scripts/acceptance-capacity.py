@@ -11,8 +11,8 @@ and judges it here instead of inheriting a cancellation from it.
 Step results are the evidence because `continue-on-error` hides a job result
 from `needs` and can hide it from the job's own conclusion, while the recorded
 steps keep their real result. GitHub finalises those step results a short time
-after a job completes, so a step without a result yet is waited for instead of
-being read as a failure.
+after a job completes, so a step without a result yet is waited for, bounded,
+instead of being read as a failure.
 
 In the release gate a loss is tolerated only on a macOS host, where arm64
 provisioning is the documented constraint, and only while another lane on the
@@ -91,13 +91,14 @@ def named_lanes(value):
 
 
 def index_jobs(lanes, jobs):
-    """Attach recorded jobs to their lane, allowing the caller's name chain."""
+    """Attach each recorded job to the one lane whose name it ends with."""
     indexed = {lane['name']: [] for lane in lanes}
     for job in jobs:
         name = job.get('name') or ''
-        for lane in lanes:
-            if name == lane['name'] or name.endswith(' / ' + lane['name']):
-                indexed[lane['name']].append(job)
+        owners = [lane['name'] for lane in lanes
+                  if name == lane['name'] or name.endswith(' / ' + lane['name'])]
+        if owners:
+            indexed[max(owners, key=len)].append(job)
     return indexed
 
 
@@ -108,7 +109,7 @@ def classify(matches):
     if len(matches) > 1:
         return 'failed', f'{len(matches)} recorded jobs, so no single result can be attributed'
     job = matches[0]
-    if job.get('status', 'completed') != 'completed':
+    if job.get('status') != 'completed':
         return 'failed', f'the job did not complete ({job.get("status")})'
     steps = job.get('steps') or []
     if steps:
@@ -124,17 +125,16 @@ def classify(matches):
     return 'lost', job.get('conclusion')
 
 
-def final(lanes, jobs):
-    """Report whether every required lane already has a final step result."""
+def pending(lanes, jobs):
+    """Report whether any required lane is still missing a final step result."""
     indexed = index_jobs(lanes, jobs)
-    return all(classify(indexed[lane['name']])[0] != 'pending' for lane in lanes)
+    return any(classify(indexed[lane['name']])[0] == 'pending' for lane in lanes)
 
 
-def settle(lanes, jobs, read, timeout=300, interval=15, clock=time.monotonic,
-           sleep=time.sleep):
-    """Re-read the recorded jobs until every required lane has a final result."""
-    deadline = clock() + timeout
-    while not final(lanes, jobs) and clock() < deadline:
+def settle(lanes, read, timeout=300, interval=15, clock=time.monotonic, sleep=time.sleep):
+    """Read the recorded jobs, re-reading until no lane is still finalising."""
+    deadline, jobs = clock() + timeout, read()
+    while pending(lanes, jobs) and clock() < deadline:
         sleep(interval)
         jobs = read()
     return jobs
@@ -149,9 +149,7 @@ def evaluate(lanes, jobs, tolerate_lost=True):
         kind, detail = classify(indexed[name])
         if kind == 'passed':
             passed.append(name)
-        elif kind == 'failed':
-            failures.append(f'{name}: {detail}')
-        elif kind == 'pending':
+        elif kind != 'lost':
             failures.append(f'{name}: {detail}')
         elif not tolerate_lost:
             failures.append(f'{name}: {host or "the runner"} was never provisioned ({detail}), '
@@ -168,7 +166,7 @@ def evaluate(lanes, jobs, tolerate_lost=True):
 
 def fetch_jobs(repository, run_id, token, opener=urllib.request.urlopen):
     """Read every recorded job of this run, following pagination."""
-    jobs, page = [], 1
+    jobs, seen, page = [], set(), 1
     while True:
         request = urllib.request.Request(
             f'https://api.github.com/repos/{repository}/actions/runs/{run_id}/jobs'
@@ -179,7 +177,11 @@ def fetch_jobs(repository, run_id, token, opener=urllib.request.urlopen):
         with opener(request, timeout=30) as response:
             payload = json.load(response)
         batch = payload.get('jobs') or []
-        jobs.extend(batch)
+        for job in batch:
+            # A job can move between pages while the list changes.
+            if (job.get('id'), job.get('name')) not in seen:
+                seen.add((job.get('id'), job.get('name')))
+                jobs.append(job)
         if len(batch) < 100:
             return jobs
         page += 1
@@ -236,7 +238,7 @@ def main(argv=None):
         return fetch_jobs(repository, int(run_id), token)
 
     try:
-        jobs = settle(lanes, read_jobs(), read_jobs, args.settle_timeout, args.settle_interval)
+        jobs = settle(lanes, read_jobs, args.settle_timeout, args.settle_interval)
     except (urllib.error.URLError, ValueError, OSError) as error:
         print(f'::error::Cannot read the recorded jobs for this run: {error}')
         return 1

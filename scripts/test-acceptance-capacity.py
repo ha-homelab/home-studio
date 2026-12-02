@@ -50,6 +50,14 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(outcome['capacity'], [])
         self.assertEqual(len(outcome['passed']), 77)
 
+    def test_a_job_is_attributed_to_the_one_lane_whose_name_it_ends_with(self):
+        lanes = capacity.named_lanes('Browser (macos-15, chromium)\nchromium')
+        job = passing_job('Browser (macos-15, chromium)')
+        job['name'] = 'Browser (macos-15, chromium)'
+        outcome = capacity.evaluate(lanes, [job])
+        self.assertEqual(outcome['passed'], ['Browser (macos-15, chromium)'])
+        self.assertEqual(outcome['failures'], ['chromium: no recorded job for this required lane'])
+
     def test_unprefixed_names_attribute_to_the_lane(self):
         lanes = capacity.required_lanes()[:1]
         job = passing_job(lanes[0]['name'])
@@ -151,6 +159,10 @@ class RecordedFailureTests(unittest.TestCase):
         running['status'] = 'in_progress'
         incomplete = capacity.evaluate(lanes, [running, passing_job(lanes[1]['name'])])
         self.assertIn('did not complete', incomplete['failures'][0])
+        unknown = passing_job(lanes[0]['name'])
+        unknown.pop('status')
+        unstated = capacity.evaluate(lanes[:1], [unknown])
+        self.assertIn('did not complete', unstated['failures'][0])
 
 
 class SettledStepTests(unittest.TestCase):
@@ -164,21 +176,20 @@ class SettledStepTests(unittest.TestCase):
         kind, detail = capacity.classify([self.pending_job(lanes[0]['name'])])
         self.assertEqual(kind, 'pending')
         self.assertIn('not final yet', detail)
-        self.assertFalse(capacity.final(lanes, [self.pending_job(lanes[0]['name'])]))
+        self.assertTrue(capacity.pending(lanes, [self.pending_job(lanes[0]['name'])]))
 
     def test_verdict_waits_for_steps_to_finalise(self):
         lanes = capacity.required_lanes()[:1]
-        pages = [[self.pending_job(lanes[0]['name'])], [passing_job(lanes[0]['name'])]]
-        settled = capacity.settle(lanes, pages[0], lambda: pages[1], timeout=60, interval=0,
+        pages = iter([[self.pending_job(lanes[0]['name'])], [passing_job(lanes[0]['name'])]])
+        settled = capacity.settle(lanes, lambda: next(pages), timeout=60, interval=0,
                                   clock=lambda: 0, sleep=lambda _: None)
-        self.assertTrue(capacity.final(lanes, settled))
+        self.assertFalse(capacity.pending(lanes, settled))
         self.assertEqual(capacity.evaluate(lanes, settled)['failures'], [])
 
     def test_steps_that_never_finalise_fail_closed(self):
         lanes = capacity.required_lanes()[:1]
         clock = iter([0, 61])
-        settled = capacity.settle(lanes, [self.pending_job(lanes[0]['name'])],
-                                  lambda: [self.pending_job(lanes[0]['name'])], timeout=60,
+        settled = capacity.settle(lanes, lambda: [self.pending_job(lanes[0]['name'])], timeout=60,
                                   interval=0, clock=lambda: next(clock), sleep=lambda _: None)
         outcome = capacity.evaluate(lanes, settled)
         self.assertEqual(len(outcome['failures']), 1)
@@ -201,6 +212,16 @@ class RunReaderTests(unittest.TestCase):
         self.assertEqual(len(seen), 2)
         self.assertIn('/repos/owner/repo/actions/runs/42/jobs', seen[0])
         self.assertTrue(all('filter=all' in url for url in seen))
+
+    def test_a_job_repeated_across_pages_is_read_once(self):
+        pages = {1: {'jobs': [{'id': index, 'name': str(index)} for index in range(100)]},
+                 2: {'jobs': [{'id': index, 'name': str(index)} for index in range(98, 103)]}}
+
+        def opener(request, timeout):
+            page = int(request.full_url.rsplit('page=', 1)[1])
+            return io.BytesIO(json.dumps(pages[page]).encode())
+
+        self.assertEqual(len(capacity.fetch_jobs('owner/repo', 42, 'token', opener=opener)), 103)
 
     def test_unreadable_run_fails_closed(self):
         def unreadable(repository, run_id, token):

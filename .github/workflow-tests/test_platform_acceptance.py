@@ -45,7 +45,7 @@ def assert_observation_verdict(document):
     assert verdict.get('needs') in ('safari', ['safari']), verdict.get('needs')
     assert verdict.get('if') == '${{ !cancelled() }}', verdict.get('if')
     assert verdict.get('permissions') == {'contents': 'read', 'actions': 'read'}, verdict.get('permissions')
-    assert int(verdict.get('timeout-minutes', 0)) == 5, verdict.get('timeout-minutes')
+    assert int(verdict.get('timeout-minutes', 0)) == 10, verdict.get('timeout-minutes')
     step = (verdict.get('steps') or [{}])[-1]
     assert step.get('run') == VERDICT_SCRIPT.replace('scripts/', 'python3 scripts/'), step.get('run')
     assert step.get('env') == {
@@ -620,7 +620,7 @@ class PlatformAcceptanceTests(unittest.TestCase):
         verdict = jobs[VERDICT]
         self.assertNotIn('continue-on-error', verdict)
         self.assertEqual(verdict.get('if'), '${{ !cancelled() }}')
-        self.assertEqual(verdict.get('timeout-minutes'), '5')
+        self.assertEqual(verdict.get('timeout-minutes'), '10')
         self.assertEqual(verdict.get('permissions'), {'contents': 'read', 'actions': 'read'})
         self.assertEqual(verdict.get('needs'), ['matrix', *LANES])
         runs = [step for step in verdict['steps'] if 'run' in step]

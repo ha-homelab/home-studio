@@ -65,7 +65,9 @@ jobs:
     needs: safari
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    # The verdict waits up to five minutes for GitHub to finalise the Safari
+    # job's step results, so the job keeps room for that wait.
+    timeout-minutes: 10
     permissions:
       contents: read
       actions: read
