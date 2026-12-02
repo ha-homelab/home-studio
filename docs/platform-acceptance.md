@@ -8,9 +8,9 @@ command is needed.
 
 ## Required coverage
 
-`quality-gate.yml` calls `package.yml`, which calls the reusable
-`platform-acceptance.yml`. Release validation calls the same quality gate with
-full validation enabled. Every row below is required: there is no optional
+`quality-gate.yml` calls `package.yml`, which starts the reusable
+`platform-acceptance.yml` as its own run. Release validation calls the same
+quality gate with full validation enabled. Every row below is required: there is no optional
 extended tier, report-only browser, or allowed failure. A download failure,
 missing WebGL, browser crash, timeout, or failed assertion fails the gate.
 `fail-fast: false` lets the remaining rows finish and preserve their evidence.
@@ -725,13 +725,29 @@ The three package/install jobs currently publish no acceptance artifacts.
 ### Lost runners and the acceptance verdict
 
 GitHub-hosted macOS arm64 runners can fail to be provisioned: the job is
-cancelled before any step starts and records no steps at all. A job result
-therefore cannot carry the required gate on its own, so the four acceptance
-lanes (`install`, `browser`, `native-browser`, `safari`) declare
-`continue-on-error: true`, and a separate blocking `Acceptance verdict` job
-decides the workflow result. `scripts/acceptance-capacity.py` reads the run's
-recorded jobs, expands the reviewed inventory into the same 77 names, and
-requires a real passing execution from every one of them.
+cancelled before any step starts and records no steps at all. A cancellation is
+not a job failure, so `continue-on-error` does not neutralize it; it reaches the
+required caller as a non-success result. Quality gate 46643047406 measured
+exactly that: four `macos-15` lanes cancelled with no steps, the `Acceptance
+verdict` job green, and `CI gate` still failing with `check-0: abandoned`.
+
+The matrix therefore runs outside the required call tree. The `platforms` job in
+`package.yml` starts `platform-acceptance.yml` as its own dispatched run for the
+exact commit under test, waits for that run, and judges its recorded jobs with
+`scripts/acceptance-capacity.py --run-id`. The dispatched run is named
+`Cross-platform acceptance for <commit>`, is serialized per commit, and checks
+out that commit explicitly, so its evidence belongs to the tested tree rather
+than to whatever the branch tip becomes later. A cancelled lane stays inside
+that run, and the required job has no dependency a lost runner can cancel. Pull
+requests from forks hold a read-only token, so the dispatch is refused and the
+gate fails closed with a message instead of passing unvalidated code.
+
+The four acceptance lanes (`install`, `browser`, `native-browser`, `safari`)
+still declare `continue-on-error: true`, and a blocking `Acceptance verdict` job
+inside the dispatched run decides that run's own status from its recorded jobs,
+which `scripts/acceptance-capacity.py` expands from the reviewed inventory into
+the same 77 names and requires to have passed. The gate never reads that status,
+only the recorded steps.
 
 Only a lane that recorded no steps on a macOS host is tolerated, because macOS
 arm64 provisioning is the documented capacity constraint, and only while
@@ -747,7 +763,9 @@ from being reported as a failed validation.
 
 The evidence is the recorded steps, not the job result: `continue-on-error`
 reports the job as successful to `needs` and can do the same in the API, while
-a recorded step keeps its real conclusion.
+a recorded step keeps its real conclusion. That is also why the gate judges the
+dispatched run from its jobs rather than from its conclusion: the run's own
+verdict can tolerate a documented loss, and a real failing step still fails.
 
 `safari-macos15-observation.yml` runs the same verdict for its single weekly
 lane, named through `REQUIRED_LANES`, and never tolerates a loss there. A

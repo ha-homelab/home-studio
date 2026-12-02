@@ -3,9 +3,10 @@
 
 A GitHub-hosted runner that is never provisioned produces a job that never
 starts: it records no steps and finishes cancelled before any acceptance
-command runs. That is a capacity loss, not a validation result. The acceptance
-workflow keeps those jobs from turning the required gate red so this verdict
-can decide from the recorded steps instead.
+command runs. That is a capacity loss, not a validation result. The matrix
+therefore runs as its own dispatched run, and this verdict decides that run's
+result from its recorded steps: the required gate starts the run, waits for it,
+and judges it here instead of inheriting a cancellation from it.
 
 Step results are the evidence because `continue-on-error` hides a job result
 from `needs` and can hide it from the job's own conclusion, while the recorded
@@ -184,6 +185,8 @@ def main(argv=None):
     parser.add_argument('--manifest', type=Path, default=MANIFEST)
     parser.add_argument('--jobs-from', type=Path,
                         help='Read the recorded jobs from this JSON file instead of the run')
+    parser.add_argument('--run-id', default=os.environ.get('GITHUB_RUN_ID', ''),
+                        help='Run to judge when it is not the current one')
     args = parser.parse_args(argv)
     configured = os.environ.get('REQUIRED_LANES', '').strip()
     try:
@@ -202,7 +205,7 @@ def main(argv=None):
             return 1
     else:
         repository = os.environ.get('GITHUB_REPOSITORY', '')
-        run_id = os.environ.get('GITHUB_RUN_ID', '')
+        run_id = str(args.run_id)
         token = os.environ.get('GITHUB_TOKEN', '')
         if not repository or not run_id.isdigit() or not token:
             print('::error::GITHUB_REPOSITORY, GITHUB_RUN_ID and GITHUB_TOKEN are required to read the run')

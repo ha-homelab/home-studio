@@ -48,7 +48,7 @@ jobs:
     uses: ./.github/workflows/package.yml
     permissions:
       contents: read
-      actions: read
+      actions: write
     needs:
       - scope
       - workflow-contracts

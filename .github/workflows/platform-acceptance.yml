@@ -1,6 +1,17 @@
 name: Cross-platform acceptance
+# The run title binds this run to the commit the required gate asked for.
+run-name: Cross-platform acceptance for ${{ inputs.commit }}
 on:
-  workflow_call:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Commit whose exact tree the matrix validates
+        type: string
+        required: true
+# One run per commit; a superseded run cannot report for the newer commit.
+concurrency:
+  group: acceptance-${{ inputs.commit }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -20,6 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       - name: Test version pins, coverage expansion and isolated setup
         run: |
@@ -28,6 +40,7 @@ jobs:
           python3 scripts/test-native-browser-download.py
           python3 scripts/test-ubuntu-apt.py
           python3 scripts/test-acceptance-capacity.py
+          python3 scripts/test-start-acceptance-run.py
       - name: Expand all required targets
         id: matrix
         run: python3 scripts/browser-matrix.py --github-output "$GITHUB_OUTPUT"
@@ -47,6 +60,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         id: python
@@ -96,6 +110,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         id: python
@@ -250,6 +265,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -316,6 +332,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -340,11 +357,12 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # The lanes above tolerate a job result so a runner that is never
-  # provisioned cannot fail the required gate on its own. This verdict is the
-  # blocking result: it reads the recorded jobs and requires a real, passing
-  # execution from every expanded lane, tolerating only a job that recorded no
-  # steps at all on a macOS host.
+  # The lanes above tolerate a job result so a runner that is never provisioned
+  # cannot make this run red on its own. This verdict is the blocking result for
+  # this run: it reads the recorded jobs and requires a real, passing execution
+  # from every expanded lane, tolerating only a job that recorded no steps at all
+  # on a macOS host. The required gate starts and judges this run separately,
+  # because a cancellation here would otherwise reach the gate itself.
   acceptance:
     name: Acceptance verdict
     needs:
@@ -362,6 +380,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       - name: Require a recorded result from every acceptance lane
         env:

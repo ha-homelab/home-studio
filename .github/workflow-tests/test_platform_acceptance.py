@@ -54,6 +54,34 @@ def assert_observation_verdict(document):
     }, step.get('env')
 
 
+def assert_isolated_acceptance(package, acceptance):
+    """The matrix must run outside the required call tree, judged from its run."""
+    assert set(acceptance['on']) == {'workflow_dispatch'}, acceptance['on']
+    assert acceptance['on']['workflow_dispatch']['inputs']['commit']['required'] == 'true'
+    assert acceptance['run-name'] == 'Cross-platform acceptance for ${{ inputs.commit }}', \
+        acceptance['run-name']
+    assert acceptance['concurrency'] == {'group': 'acceptance-${{ inputs.commit }}',
+                                        'cancel-in-progress': 'true'}, acceptance['concurrency']
+    job = package['jobs']['platforms']
+    assert 'uses' not in job, job.get('uses')
+    assert job['permissions'] == {'contents': 'read', 'actions': 'write'}, job['permissions']
+    assert int(job['timeout-minutes']) >= 60, job['timeout-minutes']
+    steps = [step for step in job['steps'] if 'run' in step]
+    assert [step['run'].strip() for step in steps] == [
+        'python3 scripts/start-acceptance-run.py --commit "$GITHUB_SHA" --output "$GITHUB_OUTPUT"',
+        'python3 scripts/acceptance-capacity.py --run-id "$ACCEPTANCE_RUN_ID"',
+    ], [step['run'] for step in steps]
+    start, verdict = steps
+    assert start['env'] == {'GITHUB_TOKEN': '${{ github.token }}',
+                            'DISPATCH_REF': '${{ github.head_ref || github.ref_name }}'}, start['env']
+    assert verdict['env'] == {'GITHUB_TOKEN': '${{ github.token }}',
+                              'ACCEPTANCE_RUN_ID': '${{ steps.acceptance.outputs.run-id }}'}, verdict['env']
+    for name, lane in acceptance['jobs'].items():
+        for step in lane['steps']:
+            if step.get('uses', '').startswith('actions/checkout@'):
+                assert step['with'].get('ref') == '${{ inputs.commit }}', (name, step['with'])
+
+
 class PlatformAcceptanceTests(unittest.TestCase):
     def upload_action(self):
         path = ROOT / '.github/actions/upload-acceptance-artifact/action.yml'
@@ -152,8 +180,11 @@ class PlatformAcceptanceTests(unittest.TestCase):
     def assert_package_setup_budget(self, package):
         jobs = package['jobs']
         self.assertEqual(set(jobs), {'package', 'platforms', 'native-core', 'closed-contracts', 'i18n'})
-        self.assertEqual(jobs['platforms'], {'uses': './.github/workflows/platform-acceptance.yml',
-                                            'permissions': {'contents': 'read', 'actions': 'read'}})
+        self.assertNotIn('uses', jobs['platforms'])
+        self.assertNotIn('if', jobs['platforms'])
+        self.assertNotIn('continue-on-error', jobs['platforms'])
+        self.assertEqual(jobs['platforms']['permissions'],
+                         {'contents': 'read', 'actions': 'write'})
         job = jobs['package']
         self.assertEqual(job['timeout-minutes'], '45')
         self.assertNotIn('if', job)
@@ -597,7 +628,7 @@ class PlatformAcceptanceTests(unittest.TestCase):
         self.assertEqual(runs[0].get('run'), 'python3 ' + VERDICT_SCRIPT)
         self.assertEqual(runs[0].get('env'), {'GITHUB_TOKEN': '${{ github.token }}'})
         self.assertEqual(workflow('package.yml')['jobs']['platforms']['permissions'],
-                         {'contents': 'read', 'actions': 'read'})
+                         {'contents': 'read', 'actions': 'write'})
 
     def test_capacity_losses_are_tolerated_only_with_a_blocking_verdict(self):
         acceptance = workflow('platform-acceptance.yml')
@@ -660,18 +691,48 @@ class PlatformAcceptanceTests(unittest.TestCase):
         self.assertEqual(quality['jobs']['check-0']['uses'], './.github/workflows/package.yml')
         self.assertIn('check-0', quality['jobs']['gate']['needs'])
         caller = workflow('package.yml')['jobs']['platforms']
-        self.assertEqual(caller['uses'], './.github/workflows/platform-acceptance.yml')
+        self.assertNotIn('uses', caller)
         self.assertNotIn('if', caller)
         self.assertNotIn('continue-on-error', caller)
+        assert_isolated_acceptance(workflow('package.yml'), workflow('platform-acceptance.yml'))
         self.assert_capacity_verdict(workflow('platform-acceptance.yml'))
         release = workflow('release-pipeline.yml')['jobs']
         self.assertEqual(release['checks']['uses'], './.github/workflows/quality-gate.yml')
         self.assertEqual(release['checks']['with']['force-full'], 'true')
         self.assertIn('checks', release['gate']['needs'])
 
+    def test_acceptance_matrix_runs_outside_the_required_call_tree(self):
+        package, acceptance = workflow('package.yml'), workflow('platform-acceptance.yml')
+        assert_isolated_acceptance(package, acceptance)
+        mutations = {
+            'matrix called from the gate again': lambda callable: callable['on'].__setitem__(
+                'workflow_call', None),
+            'gate job calls the matrix workflow': lambda callable: callable['jobs']['platforms'].__setitem__(
+                'uses', './.github/workflows/platform-acceptance.yml'),
+            'dispatch without a pinned commit': lambda callable: callable['jobs']['platforms']['steps'][1].__setitem__(
+                'run', 'python3 scripts/start-acceptance-run.py'),
+            'verdict without the dispatched run': lambda callable: callable['jobs']['platforms']['steps'][2].__setitem__(
+                'run', 'python3 scripts/acceptance-capacity.py'),
+            'dispatch permission dropped': lambda callable: callable['jobs']['platforms'].__setitem__(
+                'permissions', {'contents': 'read', 'actions': 'read'}),
+            'unbounded wait': lambda callable: callable['jobs']['platforms'].__setitem__(
+                'timeout-minutes', '30'),
+        }
+        for name, mutate in mutations.items():
+            with self.subTest(mutation=name):
+                changed_package = copy.deepcopy(package)
+                changed_acceptance = copy.deepcopy(acceptance)
+                mutate(changed_acceptance if 'matrix called' in name else changed_package)
+                with self.assertRaises(AssertionError):
+                    assert_isolated_acceptance(changed_package, changed_acceptance)
+        unpinned = copy.deepcopy(acceptance)
+        unpinned['jobs']['safari']['steps'][0]['with'].pop('ref')
+        with self.assertRaises(AssertionError):
+            assert_isolated_acceptance(package, unpinned)
+
     def test_every_lane_is_required_and_parallelism_is_bounded(self):
         acceptance = workflow('platform-acceptance.yml')
-        self.assertEqual(set(acceptance['on']), {'workflow_call'})
+        self.assertEqual(set(acceptance['on']), {'workflow_dispatch'})
         self.assertEqual(acceptance['permissions'], {'contents': 'read'})
         self.assertEqual(set(acceptance['jobs']),
                          {'matrix', 'install', 'browser', 'native-browser', 'safari', VERDICT})
