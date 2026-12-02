@@ -85,7 +85,7 @@ REPO_FILES = (
               'scripts/test_closed_upload_control_v2.py', 'scripts/test_closed_transport.py',
               'scripts/test-closed-release-worker.py', 'scripts/test-closed-release-transport.py',
               'scripts/fixtures/release_transport_tls_child.py', 'docs/closed-release-bootstrap.md',
-              'scripts/release_control.py', 'scripts/release_fuzz.py', 'scripts/version_plan.py', 'scripts/version_receipt.py',
+              'scripts/release_control.py', 'scripts/async_process.py', 'scripts/release_fuzz.py', 'scripts/version_plan.py', 'scripts/version_receipt.py',
               'scripts/download_tls.py', 'scripts/test-download-tls.py', 'requirements-tls-test.txt',
               'requirements-strict-tls.txt', 'docs/transport-security.md',
               'docs/vacuum-position.md', 'scripts/test-vacuum-state.cjs', 'scripts/test-vacuum-view.cjs', 'scripts/test-vacuum-position-host.cjs', 'scripts/test-vacuum-browser.cjs',
