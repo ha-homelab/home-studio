@@ -51,20 +51,30 @@ def recorded_runs(repository, token, opener=urllib.request.urlopen):
     return request(url, token, None, opener).get('workflow_runs') or []
 
 
-def await_run(repository, commit, token, timeout, interval=20, clock=time.monotonic,
-              sleep=time.sleep, opener=urllib.request.urlopen):
-    """Wait until the newest run started for this commit has completed."""
+def run_detail(repository, run_id, token, opener=urllib.request.urlopen):
+    """Read one run directly; the list endpoint can keep reporting it as queued."""
+    return request(f'{API}/repos/{repository}/actions/runs/{run_id}', token, None, opener)
+
+
+def await_run(repository, commit, token, timeout, interval=20, discover=300,
+              clock=time.monotonic, sleep=time.sleep, opener=urllib.request.urlopen):
+    """Wait for the run started for this commit, and for it to complete."""
     title = TITLE.format(commit=commit)
-    deadline = clock() + timeout
+    deadline, discover_by, found = clock() + timeout, clock() + discover, None
     while True:
-        started = [run for run in recorded_runs(repository, token, opener)
-                   if run.get('display_title') == title]
-        if started:
-            run = max(started, key=lambda item: item.get('created_at') or '')
+        if found is None:
+            started = [run for run in recorded_runs(repository, token, opener)
+                       if title in (run.get('name'), run.get('display_title'))]
+            if started:
+                found = max(started, key=lambda item: item.get('created_at') or '')['id']
+            elif clock() >= discover_by:
+                raise TimeoutError(f'the acceptance run for {commit} never appeared')
+        if found is not None:
+            run = run_detail(repository, found, token, opener)
             if run.get('status') == 'completed':
                 return run
         if clock() >= deadline:
-            raise TimeoutError(f'no completed acceptance run for {commit} within {timeout}s')
+            raise TimeoutError(f'acceptance run {found} for {commit} did not complete within {timeout}s')
         sleep(interval)
 
 
@@ -77,6 +87,8 @@ def main(argv=None):
                         help='Existing branch or tag the workflow file is dispatched from')
     parser.add_argument('--timeout', type=int, default=4200,
                         help='Seconds to wait for the dispatched run')
+    parser.add_argument('--discover', type=int, default=300,
+                        help='Seconds to wait for the dispatched run to appear')
     parser.add_argument('--interval', type=int, default=20)
     parser.add_argument('--output', default=os.environ.get('GITHUB_OUTPUT', ''))
     args = parser.parse_args(argv)
@@ -88,7 +100,8 @@ def main(argv=None):
     since = (datetime.now(timezone.utc) - timedelta(seconds=60)).isoformat().replace('+00:00', 'Z')
     try:
         dispatch(args.repository, args.ref, args.commit, token)
-        run = await_run(args.repository, args.commit, token, args.timeout, args.interval)
+        run = await_run(args.repository, args.commit, token, args.timeout, args.interval,
+                        discover=args.discover)
     except (urllib.error.URLError, ValueError, OSError, TimeoutError) as error:
         print(f'::error::Cannot start or read the acceptance run for {args.commit}: {error}')
         return 1

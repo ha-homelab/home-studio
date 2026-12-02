@@ -54,19 +54,36 @@ class DispatchTests(unittest.TestCase):
         pages = [
             {'workflow_runs': [run(title='Cross-platform acceptance for ' + 'b' * 40)]},
             {'workflow_runs': [run(status='queued')]},
-            {'workflow_runs': [run(status='completed', identifier=9)]},
+            run(status='completed', identifier=9),
         ]
         outcome = starter.await_run('owner/repo', COMMIT, 'token', timeout=60, interval=0,
                                     sleep=lambda _: None, opener=Opener(pages))
         self.assertEqual(outcome['id'], 9)
 
+    def test_completion_comes_from_the_run_itself_not_the_stale_list(self):
+        # The list keeps reporting `queued` while the run's jobs already finished.
+        pages = [{'workflow_runs': [run(status='queued')]}, run(status='completed')]
+        outcome = starter.await_run('owner/repo', COMMIT, 'token', timeout=60, interval=0,
+                                    sleep=lambda _: None, opener=Opener(pages))
+        self.assertEqual(outcome['status'], 'completed')
+
     def test_wait_fails_when_the_run_never_completes(self):
         clock = iter([0, 1, 61])
-        opener = Opener([{'workflow_runs': [run(status='in_progress')]},
-                         {'workflow_runs': [run(status='in_progress')]}])
-        with self.assertRaises(TimeoutError):
+        opener = Opener([{'workflow_runs': [run()]}, run(status='in_progress'),
+                         run(status='in_progress')])
+        with self.assertRaises(TimeoutError) as caught:
             starter.await_run('owner/repo', COMMIT, 'token', timeout=60, interval=0,
                               clock=lambda: next(clock), sleep=lambda _: None, opener=opener)
+        self.assertIn('did not complete', str(caught.exception))
+
+    def test_wait_stops_early_when_no_run_appears(self):
+        clock = iter([0, 1, 301])
+        opener = Opener([{'workflow_runs': []}, {'workflow_runs': []}])
+        with self.assertRaises(TimeoutError) as caught:
+            starter.await_run('owner/repo', COMMIT, 'token', timeout=4200, interval=0,
+                              discover=300, clock=lambda: next(clock), sleep=lambda _: None,
+                              opener=opener)
+        self.assertIn('never appeared', str(caught.exception))
 
     def test_command_writes_the_run_id_and_rejects_a_stale_run(self):
         fresh = run(created=datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'))
