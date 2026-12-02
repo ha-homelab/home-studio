@@ -19,7 +19,7 @@ RELEASE_REPLAY_FILES = (
     'scripts/test_closed_upload_control_v2.py', 'scripts/test_closed_transport.py',
     'scripts/test-closed-release-worker.py', 'scripts/test-closed-release-transport.py',
     'scripts/fixtures/release_transport_tls_child.py', 'docs/closed-release-bootstrap.md',
-    'scripts/release_control.py', 'scripts/release_fuzz.py', 'scripts/version_plan.py', 'scripts/version_receipt.py',
+    'scripts/release_control.py', 'scripts/async_process.py', 'scripts/release_fuzz.py', 'scripts/version_plan.py', 'scripts/version_receipt.py',
 )
 
 
@@ -113,7 +113,7 @@ class PublicPackageTests(unittest.TestCase):
             probe = '''import importlib,pathlib,sys
 root=pathlib.Path(sys.argv[1]).resolve()
 sys.path.insert(0,str(root/'scripts'))
-for name in ('release_control','release_fuzz','version_plan','version_receipt'):
+for name in ('release_control','async_process','release_fuzz','version_plan','version_receipt'):
  module=importlib.import_module(name)
  assert pathlib.Path(module.__file__).resolve().parent == root/'scripts'
 '''

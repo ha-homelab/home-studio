@@ -810,4 +810,11 @@ export default {
   "model.pergola_steel": "Giàn pergola thép sân vườn",
   "model.bidet": "Chậu rửa vệ sinh đặt sàn",
   "model.shower_enclosure": "Buồng tắm đứng lối vào mở",
+  "Door swing": "Hướng mở cửa",
+  "Hinged on": "Bản lề ở",
+  "Opens toward": "Mở về phía",
+  "Wall start edge": "Đầu tường",
+  "Wall end edge": "Cuối tường",
+  "Left of the wall": "Bên trái tường",
+  "Right of the wall": "Bên phải tường",
 };

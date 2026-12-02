@@ -808,4 +808,11 @@ export default {
   "model.pergola_steel": "বাগানের স্টিলের পারগোলা",
   "model.bidet": "মেঝেতে বসানো বিডে",
   "model.shower_enclosure": "ওয়াক-ইন শাওয়ার ঘের",
+  "Door swing": "দরজা খোলার দিক",
+  "Hinged on": "কব্জা এখানে",
+  "Opens toward": "খোলে এই দিকে",
+  "Wall start edge": "দেয়ালের শুরু",
+  "Wall end edge": "দেয়ালের শেষ",
+  "Left of the wall": "দেয়ালের বাঁদিকে",
+  "Right of the wall": "দেয়ালের ডানদিকে",
 };

@@ -160,6 +160,16 @@ opening when the middle of the wall is occupied. In Room details, **Place item
 at room center** puts the item's anchor inside the room, including in an
 L-shaped room. You can adjust both placements afterward in the inspector.
 
+Every door also records which edge carries its hinge and which side of the wall
+it opens toward. **Hinged on** chooses the opening's first or second edge,
+counted from the wall start; **Opens toward** chooses the wall's left or right
+side while walking from its start to its end. Both plans draw the leaf and its
+swing arc from those settings, so switching either one mirrors the door. The
+swing is a drawing convention, not a measurement: it does not change the
+opening's size or position, and switching a door back to a window or passage
+clears it. Drawings without the setting keep the original convention (first
+edge, right side).
+
 Select a room to edit **Width (m)** and **Depth (m)**, or drag one of its four
 corner handles in 2D. Numeric dimensions scale the room from its minimum x/z
 corner; dragging keeps the opposite corner fixed. The walls and their openings

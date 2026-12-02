@@ -809,4 +809,11 @@ export default {
   "model.pergola_steel": "Çelik bahçe pergolası",
   "model.bidet": "Yere monte bide",
   "model.shower_enclosure": "Açık girişli duş kabini",
+  "Door swing": "Kapı açılımı",
+  "Hinged on": "Menteşe tarafı",
+  "Opens toward": "Açılma yönü",
+  "Wall start edge": "Duvar başlangıcı",
+  "Wall end edge": "Duvar sonu",
+  "Left of the wall": "Duvarın solu",
+  "Right of the wall": "Duvarın sağı",
 };
