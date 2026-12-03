@@ -38,6 +38,21 @@ runs CodeQL for first-party Python and JavaScript. Investigate diagnostics and
 resolve substantive review findings before normal merge. The maintainer owns
 review and release acceptance; automation is supporting evidence.
 
+### Workflows that need `pull_request_target`
+
+Since 2 December 2026, GitHub Actions blocks the `pull_request_target` event by
+default in public repositories. A blocked run ends as `startup_failure` with no
+jobs, no logs and no check-run annotation, so it looks like a broken workflow
+file. This repository allows the event only through the Actions policy
+**Allow pull_request_target for PR automation** (Settings, then under Actions
+**Policies**). The policy lists workflow paths and the events those files use.
+
+A new or renamed workflow file that names `pull_request_target` under `on:` must
+be added to that policy's workflow paths, and any extra event it gains must be
+added to the allowed-events list. Otherwise every run of the file fails before
+it starts. A `pull_request_target` workflow must never check out, build or run
+the pull request's code while it holds secrets or a write token.
+
 [RELEASING.md](RELEASING.md) defines exact-candidate acceptance and promotion.
 A merge or successful software test does not authorize deployment, provide
 physical-device acceptance or demonstrate household safety.
