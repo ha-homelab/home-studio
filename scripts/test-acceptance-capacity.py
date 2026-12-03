@@ -203,6 +203,22 @@ class WatchTests(unittest.TestCase):
                                      sleep=lambda _: None)
         self.assertEqual(state, 'settled')
 
+    def test_queued_and_uncreated_lanes_are_waited_for_not_failed(self):
+        lanes = capacity.required_lanes()[:2]
+        queued = {'name': CHAIN + lanes[0]['name'], 'status': 'queued',
+                  'conclusion': None, 'steps': []}
+        jobs, state = capacity.watch(lanes, lambda: [queued], timeout=0, interval=0,
+                                     clock=lambda: 0, sleep=lambda _: None)
+        self.assertIsNone(state)
+        # Only the wait bound turns an unrecorded lane into a failure.
+        self.assertTrue(capacity.evaluate(lanes, jobs)['failures'])
+
+    def test_an_ambiguous_lane_is_final_and_not_awaited(self):
+        lanes = capacity.required_lanes()[:1]
+        duplicate = [passing_job(lanes[0]['name']), passing_job(lanes[0]['name'])]
+        self.assertEqual(capacity.lane_state(duplicate), 'final')
+        self.assertEqual(capacity.decided(lanes, duplicate), 'failed')
+
     def test_a_decided_failure_ends_the_wait_at_once(self):
         lanes = capacity.required_lanes()[:2]
         reads = []

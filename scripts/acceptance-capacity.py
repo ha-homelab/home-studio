@@ -133,12 +133,30 @@ def pending(lanes, jobs):
     return any(classify(indexed[lane['name']])[0] == 'pending' for lane in lanes)
 
 
+def lane_state(matches):
+    """Report whether one lane has recorded its final result yet.
+
+    A lane with no job, a job that has not completed, or a completed job whose
+    steps are still finalising has recorded nothing the verdict can read, so the
+    gate waits for it, bounded by the wait timeout. An ambiguous attribution is
+    final: waiting cannot separate two jobs that claim the same lane.
+    """
+    if len(matches) > 1:
+        return 'final'
+    if not matches or matches[0].get('status') != 'completed':
+        return 'waiting'
+    return 'waiting' if any(step.get('conclusion') is None
+                            for step in (matches[0].get('steps') or [])) else 'final'
+
+
 def decided(lanes, jobs):
-    """Name the outcome the moment it is known, without waiting for the run."""
+    """Name the outcome the moment it can no longer change."""
     indexed = index_jobs(lanes, jobs)
-    if any(classify(indexed[lane['name']])[0] == 'failed' for lane in lanes):
+    states = [(lane_state(indexed[lane['name']]), lane) for lane in lanes]
+    if any(state == 'final' and classify(indexed[lane['name']])[0] == 'failed'
+           for state, lane in states):
         return 'failed'
-    return None if pending(lanes, jobs) else 'settled'
+    return 'settled' if all(state == 'final' for state, _ in states) else None
 
 
 def watch(lanes, read, timeout=300, interval=20, clock=time.monotonic, sleep=time.sleep):
