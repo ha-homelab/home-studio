@@ -733,12 +733,15 @@ verdict` job green, and `CI gate` still failing with `check-0: abandoned`.
 
 The matrix therefore runs outside the required call tree. The `platforms` job in
 `package.yml` starts `platform-acceptance.yml` as its own dispatched run for the
-exact commit under test, waits for that run, and judges its recorded jobs with
-`scripts/acceptance-capacity.py --run-id`, waiting up to 100 minutes for that run
-and ten minutes for it to appear. The dispatched run is named
-`Cross-platform acceptance for <commit>`, is serialized per commit, and checks
-out that commit explicitly, so its evidence belongs to the tested tree rather
-than to whatever the branch tip becomes later. A cancelled lane stays inside
+exact commit under test and hands its id to
+`scripts/acceptance-capacity.py --run-id`, which waits up to 100 minutes for one
+recorded result per lane; the run itself has ten minutes to appear. The
+dispatched run is named `Cross-platform acceptance for <commit>`, is serialized
+per pull request and otherwise per commit, and checks out that commit explicitly,
+so its evidence belongs to the tested tree rather than to whatever the branch tip
+becomes later. Keying the run to its pull request means a newer push cancels the
+matrix it supersedes, so lanes still waiting for a scarce macOS runner cannot
+delay the run that now decides the gate. A cancelled lane stays inside
 that run, and the required job has no dependency a lost runner can cancel. Pull
 requests from forks hold a read-only token, so the dispatch is refused and the
 gate fails closed with a message instead of passing unvalidated code.
@@ -766,10 +769,14 @@ The evidence is the recorded steps, not the job result: `continue-on-error`
 reports the job as successful to `needs` and can do the same in the API, while
 a recorded step keeps its real conclusion. GitHub finalises those step results a
 short time after a job completes, so the verdict re-reads the run until every
-required lane has a final result, bounded at five minutes, instead of reading a
-step that has no result yet as a failure. That is also why the gate judges the
-dispatched run from its jobs rather than from its conclusion: the run's own
-verdict can tolerate a documented loss, and a real failing step still fails.
+required lane has a final result, instead of reading a step that has no result
+yet as a failure. That wait ends as soon as the outcome is known rather than
+when the run ends: the first recorded step that did not pass fails the gate
+immediately, and the gate then cancels the run so its queued lanes stop holding
+runners, while a settled inventory ends the wait without reading the run's own
+verdict job. That is also why the gate judges the dispatched run from its jobs
+rather than from its conclusion: the run's own verdict can tolerate a documented
+loss, and a real failing step still fails.
 
 `safari-macos15-observation.yml` runs the same verdict for its single weekly
 lane, named through `REQUIRED_LANES`, and never tolerates a loss there. A
