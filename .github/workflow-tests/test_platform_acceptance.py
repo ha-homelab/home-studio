@@ -4,6 +4,7 @@ import copy
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,10 @@ from urllib.parse import urlsplit
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
+# Pins are read from the workflows instead of being copied here: Renovate moves
+# every reference in one branch, and a literal digest in a test would then fail
+# on each update while proving nothing about the pin itself.
+ACTION_REFERENCE = re.compile(r'\A(?P<action>actions/[a-z0-9-]+)@(?P<digest>[0-9a-f]{40})\Z')
 WORKFLOWS = ROOT / '.github/workflows'
 PLATFORMS = {'ubuntu-24.04', 'windows-2022', 'macos-15'}
 PREPARED_OR_OTHER_OS = "${{ !cancelled() && (matrix.os != 'macos-15-intel' || steps.prepare_intel.outcome == 'success') }}"
@@ -31,6 +36,61 @@ def inventory():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module.expand(module.load_manifest())
+
+
+def source_files():
+    """Every file whose `uses:` lines define the repository's action pins."""
+    return [*sorted((ROOT / '.github/workflows').glob('*.y*ml')),
+            *sorted((ROOT / '.github/actions').glob('*/action.yml'))]
+
+
+def action_references(node):
+    """Yield every `uses:` value of one parsed workflow or composite action."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == 'uses' and isinstance(value, str):
+                yield value
+            else:
+                yield from action_references(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from action_references(value)
+
+
+def repository_digests():
+    """Map each pinned action or reusable workflow to the digests it is used with."""
+    found = {}
+    for path in source_files():
+        document = yaml.load(path.read_text(encoding='utf-8'), Loader=yaml.BaseLoader)
+        for reference in action_references(document):
+            if reference.startswith('./'):
+                continue
+            action, _, digest = reference.rpartition('@')
+            found.setdefault(action, set()).add(digest)
+    return found
+
+
+def pins_for(action):
+    """The single immutable digest the repository uses for one action."""
+    digests = repository_digests().get(action, set())
+    assert len(digests) == 1, f'{action} must use one immutable digest repository-wide: {sorted(digests)}'
+    digest, = digests
+    return ACTION_REFERENCE.fullmatch(f'{action}@{digest}')
+
+
+def assert_immutable_action(test, step, action):
+    """Assert one step pins that action to a full commit SHA, not a moving tag."""
+    reference = ACTION_REFERENCE.fullmatch(step.get('uses', ''))
+    test.assertIsNotNone(reference, step.get('uses'))
+    test.assertEqual(reference['action'], action)
+    expected = pins_for(action)
+    test.assertEqual(reference['digest'], expected['digest'])
+
+
+# A digest written into this suite would have to be edited on every update, so
+# the suite refuses one even if a later change reintroduces the pattern.
+LITERAL_ACTION_PIN = re.compile(r'actions/[a-z0-9-]+@[0-9a-f]{40}')
+TEST_DIRECTORY = Path(__file__).resolve().parent
 
 
 def assert_observation_verdict(document):
@@ -119,7 +179,7 @@ class PlatformAcceptanceTests(unittest.TestCase):
         self.assertEqual(warning['run'], "echo '::warning::Acceptance artifact upload failed; retrying transport once with the same completed files. No browser or test is rerun. A same-name partial artifact may be replaced.'")
         settings = {key: '${{ inputs.' + key + ' }}' for key in action['inputs']}
         for step, overwrite in ((primary, 'false'), (fallback, 'true')):
-            self.assertEqual(step['uses'], 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9')
+            assert_immutable_action(self, step, 'actions/upload-artifact')
             self.assertEqual(step['with'], {**settings, 'overwrite': overwrite})
             self.assertNotIn('run', step)
 
@@ -221,6 +281,17 @@ class PlatformAcceptanceTests(unittest.TestCase):
     def test_package_browser_setup_has_separate_bounded_envelope(self):
         self.assert_package_setup_budget(workflow('package.yml'))
 
+    def test_action_pins_are_derived_from_workflows_instead_of_copied_into_tests(self):
+        # Renovate moves every action digest in one branch. A literal digest in
+        # a contract test would break each update and still prove nothing about
+        # immutability or consistency, so the checks derive the digest from the
+        # workflows, and the whole suite rejects a reintroduced literal.
+        for path in sorted(TEST_DIRECTORY.glob('test_*.py')):
+            self.assertEqual(LITERAL_ACTION_PIN.findall(path.read_text(encoding='utf-8')), [], path.name)
+        for action in ('actions/checkout', 'actions/setup-node', 'actions/upload-artifact',
+                       'actions/setup-python'):
+            self.assertRegex(pins_for(action)['digest'], r'\A[0-9a-f]{40}\Z')
+
     def assert_isolated_i18n(self, package):
         self.assertEqual(set(package['on']), {'workflow_call'})
         job = package['jobs']['i18n']
@@ -230,9 +301,9 @@ class PlatformAcceptanceTests(unittest.TestCase):
             self.assertNotIn(key, job)
         steps = job['steps']
         self.assertEqual(len(steps), 4)
-        self.assertEqual(steps[0]['uses'], 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1')
+        assert_immutable_action(self, steps[0], 'actions/checkout')
         self.assertEqual(steps[0]['with'], {'persist-credentials': 'false'})
-        self.assertEqual(steps[1]['uses'], 'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1')
+        assert_immutable_action(self, steps[1], 'actions/setup-node')
         self.assertEqual(steps[1]['with'], {'node-version': '22'})
         self.assertEqual(steps[2]['timeout-minutes'], '8')
         self.assertEqual(steps[2]['run'].splitlines(), [
