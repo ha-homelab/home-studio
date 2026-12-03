@@ -6,8 +6,9 @@ never provisioned is cancelled rather than failed, `continue-on-error` does not
 neutralize a cancellation, and the cancellation reaches the caller as a
 non-success result, so the gate would stay red while every lane it could have
 validated was fine. The gate starts the matrix as a separate run for the exact
-commit instead, waits for that run, and then reports it through
-`acceptance-capacity.py`, which reads the run's recorded steps.
+commit instead and hands its id to `acceptance-capacity.py`, which waits for the
+run's recorded lane results and judges them. This script only starts that run and
+finds it, so the wait belongs to the verdict that can also end it early.
 """
 from __future__ import annotations
 
@@ -38,10 +39,13 @@ def request(url, token, payload=None, opener=urllib.request.urlopen):
     return json.loads(content) if content else {}
 
 
-def dispatch(repository, reference, commit, token, opener=urllib.request.urlopen):
+def dispatch(repository, reference, commit, token, pr='', opener=urllib.request.urlopen):
     """Ask GitHub to run the acceptance workflow against this commit."""
+    inputs = {'commit': commit}
+    if pr:
+        inputs['pr'] = str(pr)
     request(f'{API}/repos/{repository}/actions/workflows/{WORKFLOW}/dispatches', token,
-            {'ref': reference, 'inputs': {'commit': commit}}, opener)
+            {'ref': reference, 'inputs': inputs}, opener)
 
 
 def recorded_runs(repository, token, opener=urllib.request.urlopen):
@@ -54,31 +58,19 @@ def recorded_runs(repository, token, opener=urllib.request.urlopen):
     return request(url, token, None, opener).get('workflow_runs') or []
 
 
-def run_detail(repository, run_id, token, opener=urllib.request.urlopen):
-    """Read one run directly; the list endpoint can keep reporting it as queued."""
-    return request(f'{API}/repos/{repository}/actions/runs/{run_id}', token, None, opener)
-
-
-def await_run(repository, commit, token, since, timeout, interval=20, discover=300,
-              clock=time.monotonic, sleep=time.sleep, opener=urllib.request.urlopen):
-    """Wait for the run this dispatch started, and for it to complete."""
+def find_run(repository, commit, token, since, timeout, interval=20,
+             clock=time.monotonic, sleep=time.sleep, opener=urllib.request.urlopen):
+    """Wait for the run this dispatch started, then hand it to the verdict."""
     title = TITLE.format(commit=commit)
-    deadline, discover_by, found = clock() + timeout, clock() + discover, None
+    deadline = clock() + timeout
     while True:
-        if found is None:
-            started = [run for run in recorded_runs(repository, token, opener)
-                       if title in (run.get('name'), run.get('display_title'))
-                       and (run.get('created_at') or '') >= since]
-            if started:
-                found = max(started, key=lambda item: item['created_at'])['id']
-            elif clock() >= discover_by:
-                raise TimeoutError(f'the acceptance run for {commit} never appeared')
-        if found is not None:
-            run = run_detail(repository, found, token, opener)
-            if run.get('status') == 'completed':
-                return run
+        started = [run for run in recorded_runs(repository, token, opener)
+                   if title in (run.get('name'), run.get('display_title'))
+                   and (run.get('created_at') or '') >= since]
+        if started:
+            return max(started, key=lambda item: item['created_at'])
         if clock() >= deadline:
-            raise TimeoutError(f'acceptance run {found} for {commit} did not complete within {timeout}s')
+            raise TimeoutError(f'the acceptance run for {commit} never appeared within {timeout}s')
         sleep(interval)
 
 
@@ -89,10 +81,10 @@ def main(argv=None):
                         help='Commit the matrix must test (defaults to GITHUB_SHA)')
     parser.add_argument('--ref', default=os.environ.get('DISPATCH_REF', ''),
                         help='Existing branch or tag the workflow file is dispatched from')
-    parser.add_argument('--timeout', type=int, default=6000,
-                        help='Seconds to wait for the dispatched run')
-    parser.add_argument('--discover', type=int, default=600,
+    parser.add_argument('--timeout', type=int, default=600,
                         help='Seconds to wait for the dispatched run to appear')
+    parser.add_argument('--pr', default=os.environ.get('ACCEPTANCE_PR', ''),
+                        help='Pull request the matrix belongs to, when it validates one')
     parser.add_argument('--interval', type=int, default=20)
     parser.add_argument('--output', default=os.environ.get('GITHUB_OUTPUT', ''))
     args = parser.parse_args(argv)
@@ -103,9 +95,9 @@ def main(argv=None):
         return 1
     since = (datetime.now(timezone.utc) - timedelta(seconds=60)).isoformat().replace('+00:00', 'Z')
     try:
-        dispatch(args.repository, args.ref, args.commit, token)
-        run = await_run(args.repository, args.commit, token, since, args.timeout,
-                        args.interval, discover=args.discover)
+        dispatch(args.repository, args.ref, args.commit, token, args.pr)
+        run = find_run(args.repository, args.commit, token, since, args.timeout,
+                       args.interval)
     except (urllib.error.URLError, ValueError, OSError, TimeoutError) as error:
         print(f'::error::Cannot start or read the acceptance run for {args.commit}: {error}')
         return 1

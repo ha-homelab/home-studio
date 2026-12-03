@@ -8,9 +8,15 @@ on:
         description: Commit whose exact tree the matrix validates
         type: string
         required: true
-# One run per commit; a superseded run cannot report for the newer commit.
+      pr:
+        description: Pull request the matrix belongs to, when it validates one
+        type: string
+        default: ''
+# One run per pull request, otherwise per commit. A newer push supersedes the
+# previous matrix, whose queued lanes would otherwise hold hosted runners the
+# new run needs; a commit alone still serialises runs that report for it.
 concurrency:
-  group: acceptance-${{ inputs.commit }}
+  group: acceptance-${{ inputs.pr || inputs.commit }}
   cancel-in-progress: true
 
 permissions:
