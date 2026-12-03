@@ -3,10 +3,12 @@
 
 A GitHub-hosted runner that is never provisioned produces a job that never
 starts: it records no steps and finishes cancelled before any acceptance
-command runs. That is a capacity loss, not a validation result. The matrix
-therefore runs as its own dispatched run, and this verdict decides that run's
-result from its recorded steps: the required gate starts the run, waits for it,
-and judges it here instead of inheriting a cancellation from it.
+command runs. That is a capacity loss, not a validation result. The matrix therefore runs as its own dispatched run, and this verdict decides that run's
+result from its recorded steps: the required gate starts the run, waits for one
+recorded result per lane, and judges it here instead of inheriting a
+cancellation from it. That wait ends at the first definite failure, which can be
+decided long before the run finishes, and otherwise at the last lane, without
+waiting for the run wrapper or its own verdict job.
 
 Step results are the evidence because `continue-on-error` hides a job result
 from `needs` and can hide it from the job's own conclusion, while the recorded
@@ -131,13 +133,23 @@ def pending(lanes, jobs):
     return any(classify(indexed[lane['name']])[0] == 'pending' for lane in lanes)
 
 
-def settle(lanes, read, timeout=300, interval=15, clock=time.monotonic, sleep=time.sleep):
-    """Read the recorded jobs, re-reading until no lane is still finalising."""
+def decided(lanes, jobs):
+    """Name the outcome the moment it is known, without waiting for the run."""
+    indexed = index_jobs(lanes, jobs)
+    if any(classify(indexed[lane['name']])[0] == 'failed' for lane in lanes):
+        return 'failed'
+    return None if pending(lanes, jobs) else 'settled'
+
+
+def watch(lanes, read, timeout=300, interval=20, clock=time.monotonic, sleep=time.sleep):
+    """Read the recorded jobs until the verdict is decided or the wait is spent."""
     deadline, jobs = clock() + timeout, read()
-    while pending(lanes, jobs) and clock() < deadline:
+    while True:
+        state = decided(lanes, jobs)
+        if state is not None or clock() >= deadline:
+            return jobs, state
         sleep(interval)
         jobs = read()
-    return jobs
 
 
 def evaluate(lanes, jobs, tolerate_lost=True):
@@ -187,6 +199,22 @@ def fetch_jobs(repository, run_id, token, opener=urllib.request.urlopen):
         page += 1
 
 
+def cancel_run(repository, run_id, token, opener=urllib.request.urlopen):
+    """Stop a run whose verdict is already a failure, freeing its queued lanes."""
+    request = urllib.request.Request(
+        f'https://api.github.com/repos/{repository}/actions/runs/{run_id}/force-cancel',
+        data=b'', method='POST',
+        headers={'Accept': 'application/vnd.github+json',
+                 'Authorization': 'Bearer ' + token,
+                 'X-GitHub-Api-Version': API_VERSION})
+    try:
+        with opener(request, timeout=30) as response:
+            response.read()
+    except (urllib.error.URLError, OSError):
+        return False
+    return True
+
+
 def render(outcome):
     lines = [
         f'- Required lanes: {outcome["required"]}',
@@ -210,11 +238,13 @@ def main(argv=None):
     parser.add_argument('--manifest', type=Path, default=MANIFEST)
     parser.add_argument('--jobs-from', type=Path,
                         help='Read the recorded jobs from this JSON file instead of the run')
-    parser.add_argument('--run-id', default=os.environ.get('GITHUB_RUN_ID', ''),
+    parser.add_argument('--run-id', default=None,
                         help='Run to judge when it is not the current one')
-    parser.add_argument('--settle-timeout', type=int, default=300,
-                        help='Seconds to wait for step results to become final')
-    parser.add_argument('--settle-interval', type=int, default=15)
+    parser.add_argument('--wait-timeout', type=int, default=300,
+                        help='Seconds to wait for a recorded result from every lane')
+    parser.add_argument('--wait-interval', type=int, default=20)
+    parser.add_argument('--cancel-decided-run', action='store_true',
+                        help='Cancel the judged run once a definite failure is recorded')
     args = parser.parse_args(argv)
     configured = os.environ.get('REQUIRED_LANES', '').strip()
     try:
@@ -226,7 +256,7 @@ def main(argv=None):
         print('::error::No required lanes were configured')
         return 1
     repository = os.environ.get('GITHUB_REPOSITORY', '')
-    run_id = str(args.run_id)
+    run_id = args.run_id or os.environ.get('GITHUB_RUN_ID', '')
     token = os.environ.get('GITHUB_TOKEN', '')
     if args.jobs_from is None and (not repository or not run_id.isdigit() or not token):
         print('::error::GITHUB_REPOSITORY, GITHUB_RUN_ID and GITHUB_TOKEN are required to read the run')
@@ -238,10 +268,16 @@ def main(argv=None):
         return fetch_jobs(repository, int(run_id), token)
 
     try:
-        jobs = settle(lanes, read_jobs, args.settle_timeout, args.settle_interval)
+        jobs, state = watch(lanes, read_jobs, args.wait_timeout, args.wait_interval)
     except (urllib.error.URLError, ValueError, OSError) as error:
         print(f'::error::Cannot read the recorded jobs for this run: {error}')
         return 1
+    if state == 'failed' and args.cancel_decided_run:
+        # The verdict is already a failure, so the lanes still waiting for a
+        # runner carry no information the gate can use; releasing them lets
+        # the next attempt start sooner.
+        if not cancel_run(repository, int(run_id), token):
+            print('::warning::The accepted run could not be cancelled after a decided failure')
     outcome = evaluate(lanes, jobs, tolerate_lost=not configured)
     for item in outcome['capacity']:
         print(f'::warning::Tolerated capacity loss: {item["name"]} never started on {item["host"]} ({item["conclusion"]})')

@@ -40,23 +40,23 @@ def run(title=starter.TITLE.format(commit=COMMIT), status='completed', created=C
 
 
 def wait(opener, **options):
-    settings = {'timeout': 60, 'interval': 0, 'discover': 300,
-                'sleep': lambda _: None, 'opener': opener}
+    settings = {'timeout': 60, 'interval': 0, 'sleep': lambda _: None, 'opener': opener}
     settings.update(options)
-    return starter.await_run('owner/repo', COMMIT, 'token', SINCE, **settings)
+    return starter.find_run('owner/repo', COMMIT, 'token', SINCE, **settings)
 
 
 class DispatchTests(unittest.TestCase):
-    def test_dispatch_names_the_commit_and_waits_for_its_run(self):
-        opener = Opener([{}, {'workflow_runs': [run(status='in_progress')]},
-                         run(status='completed')])
+    def test_dispatch_names_the_commit_and_hands_over_its_unfinished_run(self):
+        opener = Opener([{}])
         starter.dispatch('owner/repo', 'feature', COMMIT, 'token', opener=opener)
         self.assertEqual(opener.requests[0],
                          'https://api.github.com/repos/owner/repo/actions/workflows/'
                          'platform-acceptance.yml/dispatches')
-        outcome = wait(Opener([{'workflow_runs': [run(status='in_progress')]},
-                               run(status='completed')]))
-        self.assertEqual(outcome['status'], 'completed')
+        # The run is handed over while it is still running: waiting for its lane
+        # results belongs to the verdict, which can also end that wait early.
+        outcome = wait(Opener([{'workflow_runs': [run(status='in_progress')]}]))
+        self.assertEqual(outcome['id'], 7)
+        self.assertEqual(outcome['status'], 'in_progress')
 
     def test_dispatch_request_carries_the_ref_and_the_commit(self):
         captured = {}
@@ -69,33 +69,32 @@ class DispatchTests(unittest.TestCase):
         starter.dispatch('owner/repo', 'feature', COMMIT, 'token', opener=Body([{}]))
         self.assertEqual(captured['body'], {'ref': 'feature', 'inputs': {'commit': COMMIT}})
 
+    def test_dispatch_names_the_pull_request_that_the_matrix_belongs_to(self):
+        captured = {}
+
+        class Body(Opener):
+            def __call__(self, request, timeout):
+                captured['body'] = json.loads(request.data)
+                return super().__call__(request, timeout)
+
+        starter.dispatch('owner/repo', 'feature', COMMIT, 'token', 166, opener=Body([{}]))
+        self.assertEqual(captured['body'],
+                         {'ref': 'feature', 'inputs': {'commit': COMMIT, 'pr': '166'}})
+
     def test_wait_ignores_other_commits_and_runs_from_before_the_dispatch(self):
         pages = [
             {'workflow_runs': [run(title=starter.TITLE.format(commit='b' * 40)),
                                run(created='2026-12-01T10:00:00Z', identifier=5)]},
             {'workflow_runs': [run(created=CREATED, identifier=9)]},
-            run(status='completed', identifier=9),
         ]
         self.assertEqual(wait(Opener(pages))['id'], 9)
 
-    def test_completion_comes_from_the_run_itself_not_the_stale_list(self):
-        # The list keeps reporting `queued` while the run's jobs already finished.
-        pages = [{'workflow_runs': [run(status='queued')]}, run(status='completed')]
-        self.assertEqual(wait(Opener(pages))['status'], 'completed')
-
-    def test_wait_fails_when_the_run_never_completes(self):
-        clock = iter([0, 1, 61])
-        pages = [{'workflow_runs': [run()]}, run(status='in_progress'), run(status='in_progress')]
-        with self.assertRaises(TimeoutError) as caught:
-            wait(Opener(pages), clock=lambda: next(clock))
-        self.assertIn('did not complete', str(caught.exception))
-
     def test_wait_stops_early_when_no_run_appears(self):
-        clock = iter([0, 1, 301])
+        clock = iter([0, 1, 61])
         pages = [{'workflow_runs': []}, {'workflow_runs': []}]
         with self.assertRaises(TimeoutError) as caught:
-            wait(Opener(pages), timeout=4200, clock=lambda: next(clock))
-        self.assertIn('never appeared', str(caught.exception))
+            wait(Opener(pages), timeout=60, clock=lambda: next(clock))
+        self.assertIn('never appeared within 60s', str(caught.exception))
 
     def test_command_writes_the_run_id_and_rejects_a_stale_run(self):
         fresh = run(created=datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'))
@@ -105,7 +104,7 @@ class DispatchTests(unittest.TestCase):
                 output = io.StringIO()
                 with unittest.mock.patch.dict(os.environ, {'GITHUB_TOKEN': 'token'}), \
                         unittest.mock.patch.object(starter, 'dispatch'), \
-                        unittest.mock.patch.object(starter, 'await_run', return_value=recorded), \
+                        unittest.mock.patch.object(starter, 'find_run', return_value=recorded), \
                         contextlib.redirect_stdout(output):
                     result = starter.main(['--repository', 'owner/repo', '--commit', COMMIT,
                                            '--ref', 'feature', '--output', '/dev/stdout'])
@@ -125,7 +124,7 @@ class DispatchTests(unittest.TestCase):
         self.assertIn('are required to start the acceptance run', output.getvalue())
 
     def test_transport_failure_fails_closed(self):
-        def broken(repository, reference, commit, token, opener=None):
+        def broken(*args, **kwargs):
             raise urllib.error.URLError('dispatch refused')
 
         output = io.StringIO()

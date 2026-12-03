@@ -57,25 +57,32 @@ def assert_observation_verdict(document):
 def assert_isolated_acceptance(package, acceptance):
     """The matrix must run outside the required call tree, judged from its run."""
     assert set(acceptance['on']) == {'workflow_dispatch'}, acceptance['on']
-    assert acceptance['on']['workflow_dispatch']['inputs']['commit']['required'] == 'true'
+    inputs = acceptance['on']['workflow_dispatch']['inputs']
+    assert inputs['commit']['required'] == 'true', inputs['commit']
+    assert inputs['pr'] == {'description': 'Pull request the matrix belongs to, when it validates one',
+                            'type': 'string', 'default': ''}, inputs['pr']
     assert acceptance['run-name'] == 'Cross-platform acceptance for ${{ inputs.commit }}', \
         acceptance['run-name']
-    assert acceptance['concurrency'] == {'group': 'acceptance-${{ inputs.commit }}',
+    # One matrix per pull request, so a superseded push stops holding the hosted
+    # runners its successor needs; a bare commit still serialises its own runs.
+    assert acceptance['concurrency'] == {'group': 'acceptance-${{ inputs.pr || inputs.commit }}',
                                         'cancel-in-progress': 'true'}, acceptance['concurrency']
     job = package['jobs']['platforms']
     assert 'uses' not in job, job.get('uses')
     assert job['permissions'] == {'contents': 'read', 'actions': 'write'}, job['permissions']
-    # The job waits up to 100 minutes for the dispatched run and ten more for it
-    # to appear or finalise, so its own limit must stay above that.
+    # The job waits up to 100 minutes for the recorded lane results and ten more
+    # for the run to appear, so its own limit must stay above that.
     assert int(job['timeout-minutes']) == 120, job['timeout-minutes']
     steps = [step for step in job['steps'] if 'run' in step]
     assert [step['run'].strip() for step in steps] == [
         'python3 scripts/start-acceptance-run.py --commit "$GITHUB_SHA" --output "$GITHUB_OUTPUT"',
-        'python3 scripts/acceptance-capacity.py --run-id "$ACCEPTANCE_RUN_ID"',
+        'python3 scripts/acceptance-capacity.py --run-id "$ACCEPTANCE_RUN_ID" '
+        '--wait-timeout 6000 --cancel-decided-run',
     ], [step['run'] for step in steps]
     start, verdict = steps
     assert start['env'] == {'GITHUB_TOKEN': '${{ github.token }}',
-                            'DISPATCH_REF': '${{ github.head_ref || github.ref_name }}'}, start['env']
+                            'DISPATCH_REF': '${{ github.head_ref || github.ref_name }}',
+                            'ACCEPTANCE_PR': '${{ github.event.pull_request.number }}'}, start['env']
     assert verdict['env'] == {'GITHUB_TOKEN': '${{ github.token }}',
                               'ACCEPTANCE_RUN_ID': '${{ steps.acceptance.outputs.run-id }}'}, verdict['env']
     for name, lane in acceptance['jobs'].items():

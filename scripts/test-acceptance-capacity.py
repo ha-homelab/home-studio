@@ -165,10 +165,17 @@ class RecordedFailureTests(unittest.TestCase):
         self.assertIn('did not complete', unstated['failures'][0])
 
 
-class SettledStepTests(unittest.TestCase):
+class WatchTests(unittest.TestCase):
     def pending_job(self, name):
         job = passing_job(name)
         job['steps'] = [{'name': 'Test both viewers and the 256-item planner', 'conclusion': None}]
+        return job
+
+    def failing_job(self, name):
+        job = passing_job(name)
+        job['conclusion'] = 'failure'
+        job['steps'] = [{'name': 'Test both viewers and the 256-item planner',
+                         'conclusion': 'failure'}]
         return job
 
     def test_unfinalised_steps_are_not_a_verdict(self):
@@ -178,20 +185,46 @@ class SettledStepTests(unittest.TestCase):
         self.assertIn('not final yet', detail)
         self.assertTrue(capacity.pending(lanes, [self.pending_job(lanes[0]['name'])]))
 
-    def test_verdict_waits_for_steps_to_finalise(self):
+    def test_watch_ends_when_every_lane_has_a_final_step(self):
         lanes = capacity.required_lanes()[:1]
         pages = iter([[self.pending_job(lanes[0]['name'])], [passing_job(lanes[0]['name'])]])
-        settled = capacity.settle(lanes, lambda: next(pages), timeout=60, interval=0,
-                                  clock=lambda: 0, sleep=lambda _: None)
-        self.assertFalse(capacity.pending(lanes, settled))
-        self.assertEqual(capacity.evaluate(lanes, settled)['failures'], [])
+        jobs, state = capacity.watch(lanes, lambda: next(pages), timeout=60, interval=0,
+                                     clock=lambda: 0, sleep=lambda _: None)
+        self.assertEqual(state, 'settled')
+        self.assertFalse(capacity.pending(lanes, jobs))
+        self.assertEqual(capacity.evaluate(lanes, jobs)['failures'], [])
+
+    def test_a_settled_inventory_ends_the_wait_without_the_run_wrapper(self):
+        # Only recorded steps decide, so the run's own verdict job and its
+        # completion are never part of the gate's wait.
+        lanes = capacity.required_lanes()[:2]
+        jobs, state = capacity.watch(lanes, lambda: [passing_job(lane['name']) for lane in lanes],
+                                     timeout=6000, interval=0, clock=lambda: 0,
+                                     sleep=lambda _: None)
+        self.assertEqual(state, 'settled')
+
+    def test_a_decided_failure_ends_the_wait_at_once(self):
+        lanes = capacity.required_lanes()[:2]
+        reads = []
+
+        def read():
+            reads.append(1)
+            return [self.failing_job(lanes[0]['name']), self.pending_job(lanes[1]['name'])]
+
+        jobs, state = capacity.watch(lanes, read, timeout=6000, interval=0,
+                                     clock=lambda: 0, sleep=lambda _: None)
+        self.assertEqual(state, 'failed')
+        self.assertEqual(len(reads), 1)
+        self.assertTrue(capacity.evaluate(lanes, jobs)['failures'])
 
     def test_steps_that_never_finalise_fail_closed(self):
         lanes = capacity.required_lanes()[:1]
         clock = iter([0, 61])
-        settled = capacity.settle(lanes, lambda: [self.pending_job(lanes[0]['name'])], timeout=60,
-                                  interval=0, clock=lambda: next(clock), sleep=lambda _: None)
-        outcome = capacity.evaluate(lanes, settled)
+        jobs, state = capacity.watch(lanes, lambda: [self.pending_job(lanes[0]['name'])],
+                                     timeout=60, interval=0, clock=lambda: next(clock),
+                                     sleep=lambda _: None)
+        self.assertIsNone(state)
+        outcome = capacity.evaluate(lanes, jobs)
         self.assertEqual(len(outcome['failures']), 1)
         self.assertIn('not final yet', outcome['failures'][0])
 
@@ -271,6 +304,78 @@ class RunReaderTests(unittest.TestCase):
                 else:
                     self.assertIn('Tolerated capacity losses: 1', result.stdout)
                 self.assertIn('## Acceptance verdict', summary.read_text(encoding='utf-8'))
+
+
+class CancelDecidedRunTests(unittest.TestCase):
+    NAME = capacity.required_lanes()[0]['name']
+
+    def failing(self):
+        job = passing_job(self.NAME)
+        job['conclusion'] = 'failure'
+        job['steps'] = [{'name': 'Test both viewers and the 256-item planner',
+                         'conclusion': 'failure'}]
+        return job
+
+    def run_main(self, jobs, argv):
+        environment = {'GITHUB_REPOSITORY': 'owner/repo', 'GITHUB_RUN_ID': '7',
+                       'GITHUB_TOKEN': 'token', 'REQUIRED_LANES': self.NAME}
+        output = io.StringIO()
+        with unittest.mock.patch.dict(os.environ, environment), \
+                unittest.mock.patch.object(capacity, 'fetch_jobs', return_value=jobs), \
+                unittest.mock.patch.object(capacity, 'cancel_run', return_value=True) as cancel, \
+                contextlib.redirect_stdout(output):
+            return capacity.main(argv), cancel, output.getvalue()
+
+    def test_a_decided_failure_cancels_the_run_that_can_no_longer_report(self):
+        result, cancel, _ = self.run_main([self.failing()],
+                                          ['--run-id', '42', '--cancel-decided-run',
+                                           '--wait-timeout', '0'])
+        self.assertEqual(result, 1)
+        cancel.assert_called_once_with('owner/repo', 42, 'token')
+
+    def test_a_pass_and_a_tolerated_loss_are_never_cancelled(self):
+        result, cancel, _ = self.run_main([passing_job(self.NAME)],
+                                          ['--run-id', '42', '--cancel-decided-run',
+                                           '--wait-timeout', '0'])
+        self.assertEqual(result, 0)
+        cancel.assert_not_called()
+
+    def test_cancelling_is_opt_in(self):
+        result, cancel, _ = self.run_main([self.failing()],
+                                          ['--run-id', '42', '--wait-timeout', '0'])
+        self.assertEqual(result, 1)
+        cancel.assert_not_called()
+
+    def test_a_refused_cancel_is_a_warning_and_never_a_pass(self):
+        with unittest.mock.patch.object(capacity, 'cancel_run', return_value=False):
+            output = io.StringIO()
+            with unittest.mock.patch.dict(os.environ, {'GITHUB_REPOSITORY': 'owner/repo',
+                                                       'GITHUB_TOKEN': 'token',
+                                                       'REQUIRED_LANES': self.NAME}), \
+                    unittest.mock.patch.object(capacity, 'fetch_jobs', return_value=[self.failing()]), \
+                    contextlib.redirect_stdout(output):
+                self.assertEqual(capacity.main(['--run-id', '42', '--cancel-decided-run',
+                                                '--wait-timeout', '0']), 1)
+        self.assertIn('could not be cancelled', output.getvalue())
+
+
+class CancelRequestTests(unittest.TestCase):
+    def test_cancel_posts_to_the_run_force_cancel_endpoint(self):
+        seen = []
+
+        def opener(request, timeout):
+            seen.append((request.get_method(), request.full_url))
+            return io.BytesIO(b'')
+
+        self.assertTrue(capacity.cancel_run('owner/repo', 42, 'token', opener=opener))
+        self.assertEqual(seen, [('POST', 'https://api.github.com/repos/owner/repo/'
+                                       'actions/runs/42/force-cancel')])
+
+    def test_cancel_transport_failure_is_reported_not_raised(self):
+        def broken(request, timeout):
+            raise urllib.error.URLError('offline')
+
+        self.assertFalse(capacity.cancel_run('owner/repo', 42, 'token', opener=broken))
 
 
 class ConfiguredLaneTests(unittest.TestCase):
