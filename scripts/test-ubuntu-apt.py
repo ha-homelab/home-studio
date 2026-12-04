@@ -11,6 +11,7 @@ spec = importlib.util.spec_from_file_location('ubuntu_apt', Path(__file__).with_
 apt = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(apt)
 AZURE = 'http://azure.archive.ubuntu.com/ubuntu'
+REGIONAL = 'http://us-west-2.ec2.archive.ubuntu.com/ubuntu'
 CANONICAL = 'https://archive.ubuntu.com/ubuntu'
 
 
@@ -48,24 +49,51 @@ class UbuntuArchiveTests(unittest.TestCase):
             self.assertEqual((self.root / name).read_text(), text.replace(AZURE, CANONICAL))
         self.assertEqual(self.prepare()['status'], 'unchanged')
 
-    def test_mirror_file_is_rewritten_without_replacing_indirection_or_fallbacks(self):
+    def test_mirror_file_keeps_indirection_and_https_fallbacks_only(self):
         source = 'Types: deb\nURIs: mirror+file:/etc/apt/apt-mirrors.txt\nSuites: noble\nComponents: main\n'
         (self.root / 'sources.list.d/ubuntu.sources').write_text(source)
-        mirrors = f'{AZURE}/\nhttps://archive.ubuntu.com/ubuntu/\nhttps://security.ubuntu.com/ubuntu/\n'
-        (self.root / 'apt-mirrors.txt').write_text(mirrors)
-        self.prepare()
+        (self.root / 'apt-mirrors.txt').write_text(
+            f'{AZURE}/ priority:1\nhttps://archive.ubuntu.com/ubuntu/ priority:2\n')
+        self.assertEqual(self.prepare()['status'], 'prepared')
         self.assertEqual((self.root / 'sources.list.d/ubuntu.sources').read_text(), source)
-        self.assertEqual((self.root / 'apt-mirrors.txt').read_text(), mirrors.replace(AZURE, CANONICAL))
+        self.assertEqual((self.root / 'apt-mirrors.txt').read_text(),
+                         'https://archive.ubuntu.com/ubuntu/ priority:2\n')
+
+    def test_starved_regional_mirror_is_removed_before_apt_runs(self):
+        # A slow mirror is never a failure, only a very long download, so APT
+        # does not fail over and the job spends its whole budget waiting.
+        source = 'Types: deb\nURIs: mirror+file:/etc/apt/apt-mirrors.txt\nSuites: noble\nComponents: main\n'
+        (self.root / 'sources.list.d/ubuntu.sources').write_text(source)
+        for mirror in (f'{REGIONAL}/', f'{AZURE}/'):
+            with self.subTest(mirror=mirror):
+                (self.root / 'apt-mirrors.txt').write_text(
+                    f'{mirror} priority:1\nhttps://archive.ubuntu.com/ubuntu/ priority:2\n'
+                    'https://security.ubuntu.com/ubuntu/ priority:1\n')
+                self.assertEqual(self.prepare()['status'], 'prepared')
+                self.assertEqual((self.root / 'apt-mirrors.txt').read_text(),
+                                 'https://archive.ubuntu.com/ubuntu/ priority:2\n'
+                                 'https://security.ubuntu.com/ubuntu/ priority:1\n')
+                self.assertEqual((self.root / 'sources.list.d/ubuntu.sources').read_text(), source)
+
+    def test_slow_mirror_is_rewritten_when_no_https_fallback_is_provisioned(self):
+        (self.root / 'apt-mirrors.txt').write_text(f'{REGIONAL}/ priority:1\n')
+        self.assertEqual(self.prepare()['status'], 'prepared')
+        self.assertEqual((self.root / 'apt-mirrors.txt').read_text(),
+                         'https://archive.ubuntu.com/ubuntu/ priority:1\n')
 
     def test_only_exact_active_archive_urls_change(self):
         text = (f'# {AZURE}\nhttps://azure.archive.ubuntu.com/ubuntu\n'
                 f'deb {AZURE} noble main # {AZURE}\n'
+                f'deb {REGIONAL} noble main\n'
                 'http://azure.archive.ubuntu.com.example/ubuntu\n'
                 'http://azure.archive.ubuntu.com/ubuntu-other\n'
                 'http://azure.archive.ubuntu.com/ubuntu?unexpected=1\n'
-                'http://user@azure.archive.ubuntu.com/ubuntu\n')
+                'http://user@azure.archive.ubuntu.com/ubuntu\n'
+                'http://us-west-2.ec2.archive.ubuntu.com/ubuntu-other\n'
+                'http://us-west-2.ec2.archive.ubuntu.com.example/ubuntu\n')
         expected = text.replace('https://azure.archive.ubuntu.com/ubuntu\n', CANONICAL + '\n')
         expected = expected.replace(f'deb {AZURE} noble', f'deb {CANONICAL} noble')
+        expected = expected.replace(f'deb {REGIONAL} noble', f'deb {CANONICAL} noble')
         self.assertEqual(apt.rewrite_archive(text), expected)
 
     def test_all_host_indicators_required_before_read_or_write(self):
