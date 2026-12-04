@@ -7,6 +7,7 @@ from pathlib import Path
 
 MANIFEST = Path(__file__).with_suffix('.json')
 ENGINES = {'chromium', 'firefox', 'webkit'}
+TIERS = ('core', 'full')
 
 
 def load_manifest(path=MANIFEST):
@@ -30,7 +31,57 @@ def load_manifest(path=MANIFEST):
     return manifest
 
 
-def expand(manifest):
+def core_policy(manifest):
+    """Read the reviewed core tier and reject any row it does not describe."""
+    policy = manifest.get('core')
+    if not isinstance(policy, dict) or set(policy) != {
+            'playwright', 'profiles', 'channels', 'chrome_for_testing', 'native'}:
+        raise ValueError('The core tier must name playwright, profiles, channels, '
+                         'chrome_for_testing and native')
+    playwright = manifest['current_playwright'] if policy['playwright'] == 'current' \
+        else policy['playwright']
+    if playwright not in manifest['playwright']:
+        raise ValueError('The core tier requires a known Playwright snapshot')
+    profiles = policy['profiles']
+    if not profiles or set(profiles) - ({'desktop'} | set(manifest['touch_profiles'])):
+        raise ValueError('The core tier requires known profiles')
+    if set(policy['channels']) - set(manifest['channels']):
+        raise ValueError('The core tier requires known browser channels')
+    if set(policy['chrome_for_testing']) - set(manifest['chrome_for_testing']['versions']):
+        raise ValueError('The core tier requires known Chrome for Testing versions')
+    if not policy['native'] or set(policy['native']) - set(manifest['native']):
+        raise ValueError('The core tier requires known native products')
+    for product, versions in policy['native'].items():
+        if not versions or set(versions) - set(manifest['native'][product]):
+            raise ValueError(f'The core tier requires known {product} versions')
+    return {'playwright': playwright, 'profiles': set(profiles),
+            'channels': set(policy['channels']),
+            'chrome_for_testing': set(policy['chrome_for_testing']),
+            'native': {product: set(versions) for product, versions in policy['native'].items()}}
+
+
+def keeps_core(row, platforms, policy):
+    """Report whether one expanded row belongs to the reviewed core tier.
+
+    A comparison or variant clone is never core: it copies another platform or
+    a diagnostic renderer mode, so the full tier collects it instead.
+    """
+    if row['os'] not in platforms or 'renderer_visibility' in row:
+        return False
+    if 'product' in row:
+        return row['version'] in policy['native'].get(row['product'], set())
+    if row['profile'] not in policy['profiles']:
+        return False
+    if row['channel']:
+        return row['channel'] in policy['channels']
+    if row['cft']:
+        return row['cft'] in policy['chrome_for_testing']
+    return row['playwright'] == policy['playwright']
+
+
+def expand(manifest, tier='full'):
+    if tier not in TIERS:
+        raise ValueError(f'Unknown acceptance tier: {tier}')
     browser, native = [], []
     current = manifest['current_playwright']
     oldest_firefox = min(int(toolchain['browsers']['firefox']['version'].split('.')[0])
@@ -98,6 +149,13 @@ def expand(manifest):
             raise ValueError('Native variant requires one original source row')
         native.append({**matches[0], 'id': variant['source_id'] + '-masked-renderer',
                        'renderer_visibility': variant['renderer_visibility']})
+    if tier == 'core':
+        policy = core_policy(manifest)
+        platforms = set(manifest['platforms'])
+        for rows in matrices.values():
+            rows[:] = [row for row in rows if keeps_core(row, platforms, policy)]
+        if not browser or not native:
+            raise ValueError('The core tier cannot be empty')
     for rows in matrices.values():
         identities = {(row['os'], row['id']) for row in rows}
         if len(identities) != len(rows) or not 1 <= len(rows) <= 256:
@@ -115,9 +173,11 @@ def expand(manifest):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--tier', choices=TIERS, default='full',
+                        help='Reviewed coverage tier to expand (default: full)')
     parser.add_argument('--github-output', type=Path)
     args = parser.parse_args()
-    matrices = expand(load_manifest())
+    matrices = expand(load_manifest(), args.tier)
     if args.github_output:
         with args.github_output.open('a', encoding='utf-8') as output:
             for name, matrix in matrices.items():
