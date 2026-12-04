@@ -1,6 +1,7 @@
 name: Cross-platform acceptance
-# The run title binds this run to the commit the required gate asked for.
-run-name: Cross-platform acceptance for ${{ inputs.commit }}
+# The run title binds this run to the commit and the tier it validates, so the
+# gate can never attribute a manual full run to its own core dispatch.
+run-name: "Cross-platform acceptance${{ (inputs.tier || 'full') == 'full' && ' (full)' || '' }} for ${{ inputs.commit || github.sha }}"
 on:
   workflow_dispatch:
     inputs:
@@ -12,11 +13,26 @@ on:
         description: Pull request the matrix belongs to, when it validates one
         type: string
         default: ''
+      tier:
+        description: Reviewed coverage tier this run must validate
+        type: choice
+        options:
+          - core
+          - full
+        default: core
+  # The complete inventory runs nightly on the default branch; the pull request
+  # gate starts the core tier for its exact commit instead.
+  schedule:
+    - cron: '17 3 * * *'
+# A dispatched run states its tier; the schedule always means the full matrix.
+env:
+  ACCEPTANCE_TIER: ${{ inputs.tier || 'full' }}
 # One run per pull request, otherwise per commit. A newer push supersedes the
 # previous matrix, whose queued lanes would otherwise hold hosted runners the
-# new run needs; a commit alone still serialises runs that report for it.
+# new run needs; a commit alone still serialises runs that report for it, and
+# tonight's schedule supersedes last night's instead of stacking on top of it.
 concurrency:
-  group: acceptance-${{ inputs.pr || inputs.commit }}
+  group: acceptance-${{ inputs.pr || inputs.commit || 'nightly' }}
   cancel-in-progress: true
 
 permissions:
@@ -37,7 +53,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.commit }}
+          ref: ${{ inputs.commit || github.sha }}
           persist-credentials: false
       - name: Test version pins, coverage expansion and isolated setup
         run: |
@@ -49,7 +65,7 @@ jobs:
           python3 scripts/test-start-acceptance-run.py
       - name: Expand all required targets
         id: matrix
-        run: python3 scripts/browser-matrix.py --github-output "$GITHUB_OUTPUT"
+        run: python3 scripts/browser-matrix.py --tier "$ACCEPTANCE_TIER" --github-output "$GITHUB_OUTPUT"
 
   install:
     name: Package and install (${{ matrix.os }})
@@ -66,7 +82,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.commit }}
+          ref: ${{ inputs.commit || github.sha }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         id: python
@@ -116,7 +132,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.commit }}
+          ref: ${{ inputs.commit || github.sha }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         id: python
@@ -271,7 +287,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.commit }}
+          ref: ${{ inputs.commit || github.sha }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -338,7 +354,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.commit }}
+          ref: ${{ inputs.commit || github.sha }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -388,9 +404,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.commit }}
+          ref: ${{ inputs.commit || github.sha }}
           persist-credentials: false
       - name: Require a recorded result from every acceptance lane
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 scripts/acceptance-capacity.py
+        run: python3 scripts/acceptance-capacity.py --tier "$ACCEPTANCE_TIER"
