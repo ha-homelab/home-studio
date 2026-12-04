@@ -11,8 +11,11 @@ import sys
 import tempfile
 
 
-AZURE_ARCHIVE = re.compile(r'(?<!\S)https?://azure\.archive\.ubuntu\.com/ubuntu(?=/?(?:\s|$))')
+SLOW_ARCHIVE = re.compile(
+    r'(?<!\S)https?://(?:(?:[a-z0-9-]+\.)*ec2\.archive\.ubuntu\.com|azure\.archive\.ubuntu\.com)'
+    r'/ubuntu(?=/?(?:\s|$))')
 CANONICAL_ARCHIVE = 'https://archive.ubuntu.com/ubuntu'
+HTTPS_FALLBACK = re.compile(r'https://archive\.ubuntu\.com/ubuntu/?(?=\s|$)')
 
 
 def require_host():
@@ -29,8 +32,29 @@ def rewrite_archive(text):
     result = []
     for line in text.splitlines(keepends=True):
         active, marker, comment = line.partition('#')
-        result.append(AZURE_ARCHIVE.sub(CANONICAL_ARCHIVE, active) + marker + comment)
+        result.append(SLOW_ARCHIVE.sub(CANONICAL_ARCHIVE, active) + marker + comment)
     return ''.join(result)
+
+
+def prepare_mirror_list(text):
+    """Leave only the image-provisioned HTTPS archive when a regional mirror is listed.
+
+    Azure can serve package archives continuously but far too slowly to trip
+    APT's idle timeout, so an installation spends its whole job budget inside
+    `apt-get install` instead of failing over to the fallback
+    (actions/runner-images#14823). The hosted image already provisions an HTTPS
+    archive entry, so the slow regional entry is removed rather than rewritten.
+    """
+    lines = text.splitlines(keepends=True)
+    fallback = any(HTTPS_FALLBACK.match(line.strip()) for line in lines
+                   if not line.lstrip().startswith('#'))
+    prepared = []
+    for line in lines:
+        active, _, _ = line.partition('#')
+        if fallback and SLOW_ARCHIVE.match(active):
+            continue
+        prepared.append(rewrite_archive(line))
+    return ''.join(prepared)
 
 
 def source_paths(root):
@@ -61,7 +85,8 @@ def prepare(root=Path('/etc/apt'), *, replace=replace_source):
     changes = []
     for path in source_paths(root):
         before = path.read_text(encoding='utf-8')
-        after = rewrite_archive(before)
+        after = (prepare_mirror_list(before) if path.name.startswith('apt-mirrors')
+                 else rewrite_archive(before))
         if after != before:
             changes.append((path, after))
     for path, text in changes:
@@ -69,7 +94,7 @@ def prepare(root=Path('/etc/apt'), *, replace=replace_source):
         if path.read_text(encoding='utf-8') != text:
             raise RuntimeError('The selected archive was not written correctly')
     return {'schema': 1, 'status': 'prepared' if changes else 'unchanged',
-            'from': 'azure.archive.ubuntu.com', 'to': 'https://archive.ubuntu.com',
+            'from': 'slow regional archive mirror', 'to': CANONICAL_ARCHIVE,
             'files': [str(path) for path, _ in changes]}
 
 
