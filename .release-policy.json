@@ -26,7 +26,7 @@
   "release_notes": "CHANGELOG.md",
   "single_entry_ci": true,
   "fuzzing": {
-    "toolkit_ref": "07545885900bbf964a1e059cd8e8082f395cd146"
+    "toolkit_ref": "6f386436b2ac719c80449d37049326bfcfcf84ba"
   },
   "versioning": {
     "schema": 1,
@@ -61,12 +61,12 @@
         "value": "package"
       }
     ],
-    "toolkit_revision": "45d7fb35910d49a29dc643c373ab5ecaae9c0b17",
+    "toolkit_revision": "a5ed5f58be8ff3c3e43fc69254f0bd1e6b40e182",
     "required_build_receipts": [
       "release-inputs-public-source.json"
     ]
   },
-  "toolkit_revision": "45d7fb35910d49a29dc643c373ab5ecaae9c0b17",
+  "toolkit_revision": "a5ed5f58be8ff3c3e43fc69254f0bd1e6b40e182",
   "closed_build": {
     "workflow": "closed-build.yml",
     "environment": "closed-build",

@@ -4,7 +4,9 @@ import copy
 import importlib.util
 import json
 import os
+import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,9 +15,16 @@ from urllib.parse import urlsplit
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
+# Pins are read from the workflows instead of being copied here: Renovate moves
+# every reference in one branch, and a literal digest in a test would then fail
+# on each update while proving nothing about the pin itself.
+ACTION_REFERENCE = re.compile(r'\A(?P<action>actions/[a-z0-9-]+)@(?P<digest>[0-9a-f]{40})\Z')
 WORKFLOWS = ROOT / '.github/workflows'
 PLATFORMS = {'ubuntu-24.04', 'windows-2022', 'macos-15'}
 PREPARED_OR_OTHER_OS = "${{ !cancelled() && (matrix.os != 'macos-15-intel' || steps.prepare_intel.outcome == 'success') }}"
+LANES = ('install', 'browser', 'native-browser', 'safari')
+VERDICT = 'acceptance'
+VERDICT_SCRIPT = 'scripts/acceptance-capacity.py'
 
 
 def workflow(name):
@@ -27,6 +36,119 @@ def inventory():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module.expand(module.load_manifest())
+
+
+def source_files():
+    """Every file whose `uses:` lines define the repository's action pins."""
+    return [*sorted((ROOT / '.github/workflows').glob('*.y*ml')),
+            *sorted((ROOT / '.github/actions').glob('*/action.yml'))]
+
+
+def action_references(node):
+    """Yield every `uses:` value of one parsed workflow or composite action."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == 'uses' and isinstance(value, str):
+                yield value
+            else:
+                yield from action_references(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from action_references(value)
+
+
+def repository_digests():
+    """Map each pinned action or reusable workflow to the digests it is used with."""
+    found = {}
+    for path in source_files():
+        document = yaml.load(path.read_text(encoding='utf-8'), Loader=yaml.BaseLoader)
+        for reference in action_references(document):
+            if reference.startswith('./'):
+                continue
+            action, _, digest = reference.rpartition('@')
+            found.setdefault(action, set()).add(digest)
+    return found
+
+
+def pins_for(action):
+    """The single immutable digest the repository uses for one action."""
+    digests = repository_digests().get(action, set())
+    assert len(digests) == 1, f'{action} must use one immutable digest repository-wide: {sorted(digests)}'
+    digest, = digests
+    return ACTION_REFERENCE.fullmatch(f'{action}@{digest}')
+
+
+def assert_immutable_action(test, step, action):
+    """Assert one step pins that action to a full commit SHA, not a moving tag."""
+    reference = ACTION_REFERENCE.fullmatch(step.get('uses', ''))
+    test.assertIsNotNone(reference, step.get('uses'))
+    test.assertEqual(reference['action'], action)
+    expected = pins_for(action)
+    test.assertEqual(reference['digest'], expected['digest'])
+
+
+# A digest written into this suite would have to be edited on every update, so
+# the suite refuses one even if a later change reintroduces the pattern.
+LITERAL_ACTION_PIN = re.compile(r'actions/[a-z0-9-]+@[0-9a-f]{40}')
+TEST_DIRECTORY = Path(__file__).resolve().parent
+
+
+def assert_observation_verdict(document):
+    """Assert the weekly observation keeps a blocking verdict for its one lane."""
+    safari = document['jobs']['safari']
+    assert document['permissions'] == {'contents': 'read'}, document['permissions']
+    # A real Safari failure must show in the job itself; the verdict adds the
+    # lost-runner result that no job conclusion can carry.
+    assert 'continue-on-error' not in safari, safari.get('continue-on-error')
+    assert 'if' not in safari, safari.get('if')
+    verdict = document['jobs'].get('verdict') or {}
+    assert verdict.get('needs') in ('safari', ['safari']), verdict.get('needs')
+    assert verdict.get('if') == '${{ !cancelled() }}', verdict.get('if')
+    assert verdict.get('permissions') == {'contents': 'read', 'actions': 'read'}, verdict.get('permissions')
+    assert int(verdict.get('timeout-minutes', 0)) == 10, verdict.get('timeout-minutes')
+    step = (verdict.get('steps') or [{}])[-1]
+    assert step.get('run') == VERDICT_SCRIPT.replace('scripts/', 'python3 scripts/'), step.get('run')
+    assert step.get('env') == {
+        'GITHUB_TOKEN': '${{ github.token }}',
+        'REQUIRED_LANES': "Safari (${{ inputs.runner || 'macos-15' }}, installed stable observation)",
+    }, step.get('env')
+
+
+def assert_isolated_acceptance(package, acceptance):
+    """The matrix must run outside the required call tree, judged from its run."""
+    assert set(acceptance['on']) == {'workflow_dispatch'}, acceptance['on']
+    inputs = acceptance['on']['workflow_dispatch']['inputs']
+    assert inputs['commit']['required'] == 'true', inputs['commit']
+    assert inputs['pr'] == {'description': 'Pull request the matrix belongs to, when it validates one',
+                            'type': 'string', 'default': ''}, inputs['pr']
+    assert acceptance['run-name'] == 'Cross-platform acceptance for ${{ inputs.commit }}', \
+        acceptance['run-name']
+    # One matrix per pull request, so a superseded push stops holding the hosted
+    # runners its successor needs; a bare commit still serialises its own runs.
+    assert acceptance['concurrency'] == {'group': 'acceptance-${{ inputs.pr || inputs.commit }}',
+                                        'cancel-in-progress': 'true'}, acceptance['concurrency']
+    job = package['jobs']['platforms']
+    assert 'uses' not in job, job.get('uses')
+    assert job['permissions'] == {'contents': 'read', 'actions': 'write'}, job['permissions']
+    # The job waits up to 100 minutes for the recorded lane results and ten more
+    # for the run to appear, so its own limit must stay above that.
+    assert int(job['timeout-minutes']) == 120, job['timeout-minutes']
+    steps = [step for step in job['steps'] if 'run' in step]
+    assert [step['run'].strip() for step in steps] == [
+        'python3 scripts/start-acceptance-run.py --commit "$GITHUB_SHA" --output "$GITHUB_OUTPUT"',
+        'python3 scripts/acceptance-capacity.py --run-id "$ACCEPTANCE_RUN_ID" '
+        '--wait-timeout 6000 --cancel-decided-run',
+    ], [step['run'] for step in steps]
+    start, verdict = steps
+    assert start['env'] == {'GITHUB_TOKEN': '${{ github.token }}',
+                            'DISPATCH_REF': '${{ github.head_ref || github.ref_name }}',
+                            'ACCEPTANCE_PR': '${{ github.event.pull_request.number }}'}, start['env']
+    assert verdict['env'] == {'GITHUB_TOKEN': '${{ github.token }}',
+                              'ACCEPTANCE_RUN_ID': '${{ steps.acceptance.outputs.run-id }}'}, verdict['env']
+    for name, lane in acceptance['jobs'].items():
+        for step in lane['steps']:
+            if step.get('uses', '').startswith('actions/checkout@'):
+                assert step['with'].get('ref') == '${{ inputs.commit }}', (name, step['with'])
 
 
 class PlatformAcceptanceTests(unittest.TestCase):
@@ -57,7 +179,7 @@ class PlatformAcceptanceTests(unittest.TestCase):
         self.assertEqual(warning['run'], "echo '::warning::Acceptance artifact upload failed; retrying transport once with the same completed files. No browser or test is rerun. A same-name partial artifact may be replaced.'")
         settings = {key: '${{ inputs.' + key + ' }}' for key in action['inputs']}
         for step, overwrite in ((primary, 'false'), (fallback, 'true')):
-            self.assertEqual(step['uses'], 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9')
+            assert_immutable_action(self, step, 'actions/upload-artifact')
             self.assertEqual(step['with'], {**settings, 'overwrite': overwrite})
             self.assertNotIn('run', step)
 
@@ -103,7 +225,6 @@ class PlatformAcceptanceTests(unittest.TestCase):
             'safari': ('acceptance-macos-15-safari', 'acceptance-artifacts/safari/'),
         }
         for name, job in jobs.items():
-            self.assertNotIn('continue-on-error', job)
             uploads = [step for step in job['steps'] if step.get('uses') == './.github/actions/upload-acceptance-artifact']
             self.assertEqual(len(uploads), int(name in expected))
             self.assertFalse(any('actions/upload-artifact@' in step.get('uses', '') for step in job['steps']))
@@ -128,7 +249,11 @@ class PlatformAcceptanceTests(unittest.TestCase):
     def assert_package_setup_budget(self, package):
         jobs = package['jobs']
         self.assertEqual(set(jobs), {'package', 'platforms', 'native-core', 'closed-contracts', 'i18n'})
-        self.assertEqual(jobs['platforms'], {'uses': './.github/workflows/platform-acceptance.yml'})
+        self.assertNotIn('uses', jobs['platforms'])
+        self.assertNotIn('if', jobs['platforms'])
+        self.assertNotIn('continue-on-error', jobs['platforms'])
+        self.assertEqual(jobs['platforms']['permissions'],
+                         {'contents': 'read', 'actions': 'write'})
         job = jobs['package']
         self.assertEqual(job['timeout-minutes'], '45')
         self.assertNotIn('if', job)
@@ -156,6 +281,17 @@ class PlatformAcceptanceTests(unittest.TestCase):
     def test_package_browser_setup_has_separate_bounded_envelope(self):
         self.assert_package_setup_budget(workflow('package.yml'))
 
+    def test_action_pins_are_derived_from_workflows_instead_of_copied_into_tests(self):
+        # Renovate moves every action digest in one branch. A literal digest in
+        # a contract test would break each update and still prove nothing about
+        # immutability or consistency, so the checks derive the digest from the
+        # workflows, and the whole suite rejects a reintroduced literal.
+        for path in sorted(TEST_DIRECTORY.glob('test_*.py')):
+            self.assertEqual(LITERAL_ACTION_PIN.findall(path.read_text(encoding='utf-8')), [], path.name)
+        for action in ('actions/checkout', 'actions/setup-node', 'actions/upload-artifact',
+                       'actions/setup-python'):
+            self.assertRegex(pins_for(action)['digest'], r'\A[0-9a-f]{40}\Z')
+
     def assert_isolated_i18n(self, package):
         self.assertEqual(set(package['on']), {'workflow_call'})
         job = package['jobs']['i18n']
@@ -165,9 +301,9 @@ class PlatformAcceptanceTests(unittest.TestCase):
             self.assertNotIn(key, job)
         steps = job['steps']
         self.assertEqual(len(steps), 4)
-        self.assertEqual(steps[0]['uses'], 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1')
+        assert_immutable_action(self, steps[0], 'actions/checkout')
         self.assertEqual(steps[0]['with'], {'persist-credentials': 'false'})
-        self.assertEqual(steps[1]['uses'], 'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1')
+        assert_immutable_action(self, steps[1], 'actions/setup-node')
         self.assertEqual(steps[1]['with'], {'node-version': '22'})
         self.assertEqual(steps[2]['timeout-minutes'], '8')
         self.assertEqual(steps[2]['run'].splitlines(), [
@@ -550,6 +686,84 @@ class PlatformAcceptanceTests(unittest.TestCase):
         replay = (ROOT / 'scripts/test_source_replay.py').read_text(encoding='utf-8')
         self.assertIn("['scripts/test-fallback-shared-program.cjs']", replay)
 
+    def assert_capacity_verdict(self, acceptance):
+        """Runner provisioning losses must be provable, bounded and visible."""
+        self.assertEqual(acceptance['permissions'], {'contents': 'read'})
+        self.assertEqual(set(acceptance['jobs']),
+                         {'matrix', 'install', 'browser', 'native-browser', 'safari', VERDICT})
+        jobs = acceptance['jobs']
+        self.assertNotIn('continue-on-error', jobs['matrix'])
+        for name in LANES:
+            self.assertEqual(jobs[name].get('continue-on-error'), 'true', name)
+            for step in jobs[name]['steps']:
+                self.assertNotIn('continue-on-error', step, name)
+        verdict = jobs[VERDICT]
+        self.assertNotIn('continue-on-error', verdict)
+        self.assertEqual(verdict.get('if'), '${{ !cancelled() }}')
+        self.assertEqual(verdict.get('timeout-minutes'), '10')
+        self.assertEqual(verdict.get('permissions'), {'contents': 'read', 'actions': 'read'})
+        self.assertEqual(verdict.get('needs'), ['matrix', *LANES])
+        runs = [step for step in verdict['steps'] if 'run' in step]
+        self.assertEqual(len(runs), 1)
+        self.assertEqual(runs[0].get('run'), 'python3 ' + VERDICT_SCRIPT)
+        self.assertEqual(runs[0].get('env'), {'GITHUB_TOKEN': '${{ github.token }}'})
+        self.assertEqual(workflow('package.yml')['jobs']['platforms']['permissions'],
+                         {'contents': 'read', 'actions': 'write'})
+
+    def test_capacity_losses_are_tolerated_only_with_a_blocking_verdict(self):
+        acceptance = workflow('platform-acceptance.yml')
+        self.assert_capacity_verdict(acceptance)
+        mutations = (
+            ('lane', 'browser', 'continue-on-error', None),
+            ('lane', 'matrix', 'continue-on-error', 'true'),
+            ('verdict', VERDICT, 'continue-on-error', 'true'),
+            ('verdict', VERDICT, 'if', '${{ always() }}'),
+            ('verdict', VERDICT, 'if', '${{ success() }}'),
+            ('verdict', VERDICT, 'timeout-minutes', '15'),
+            ('verdict', VERDICT, 'permissions', {'contents': 'read'}),
+            ('verdict', VERDICT, 'needs', ['matrix', 'install', 'browser', 'native-browser']),
+        )
+        for kind, job, key, value in mutations:
+            with self.subTest(job=job, key=key, value=value):
+                changed = copy.deepcopy(acceptance)
+                target = changed['jobs'][job]
+                if value is None:
+                    target.pop(key)
+                else:
+                    target[key] = value
+                with self.assertRaises(AssertionError):
+                    self.assert_capacity_verdict(changed)
+
+        def edit_step(key, value):
+            def edit(changed):
+                changed['jobs'][VERDICT]['steps'][-1][key] = value
+            return edit
+
+        def edit_env(key, value):
+            def edit(changed):
+                changed['jobs'][VERDICT]['steps'][-1]['env'][key] = value
+            return edit
+
+        def drop_env(key):
+            def edit(changed):
+                changed['jobs'][VERDICT]['steps'][-1]['env'].pop(key)
+            return edit
+
+        replacements = {
+            'weaker verdict command': edit_step('run', 'true'),
+            'verdict without its command': lambda changed: changed['jobs'][VERDICT].update(
+                steps=[step for step in changed['jobs'][VERDICT]['steps'] if 'run' not in step]),
+            'verdict without a token': drop_env('GITHUB_TOKEN'),
+            'tolerated lane step': lambda changed: changed['jobs']['browser']['steps'][0].update(
+                {'continue-on-error': 'true'}),
+        }
+        for name, edit in replacements.items():
+            with self.subTest(mutation=name):
+                changed = copy.deepcopy(acceptance)
+                edit(changed)
+                with self.assertRaises(AssertionError):
+                    self.assert_capacity_verdict(changed)
+
     def test_platforms_are_required_by_existing_pr_and_release_gates(self):
         quality = workflow('quality-gate.yml')
         self.assertIn('pull_request', quality['on'])
@@ -557,23 +771,55 @@ class PlatformAcceptanceTests(unittest.TestCase):
         self.assertEqual(quality['jobs']['check-0']['uses'], './.github/workflows/package.yml')
         self.assertIn('check-0', quality['jobs']['gate']['needs'])
         caller = workflow('package.yml')['jobs']['platforms']
-        self.assertEqual(caller['uses'], './.github/workflows/platform-acceptance.yml')
+        self.assertNotIn('uses', caller)
         self.assertNotIn('if', caller)
         self.assertNotIn('continue-on-error', caller)
+        assert_isolated_acceptance(workflow('package.yml'), workflow('platform-acceptance.yml'))
+        self.assert_capacity_verdict(workflow('platform-acceptance.yml'))
         release = workflow('release-pipeline.yml')['jobs']
         self.assertEqual(release['checks']['uses'], './.github/workflows/quality-gate.yml')
         self.assertEqual(release['checks']['with']['force-full'], 'true')
         self.assertIn('checks', release['gate']['needs'])
 
+    def test_acceptance_matrix_runs_outside_the_required_call_tree(self):
+        package, acceptance = workflow('package.yml'), workflow('platform-acceptance.yml')
+        assert_isolated_acceptance(package, acceptance)
+        mutations = {
+            'matrix called from the gate again': lambda callable: callable['on'].__setitem__(
+                'workflow_call', None),
+            'gate job calls the matrix workflow': lambda callable: callable['jobs']['platforms'].__setitem__(
+                'uses', './.github/workflows/platform-acceptance.yml'),
+            'dispatch without a pinned commit': lambda callable: callable['jobs']['platforms']['steps'][1].__setitem__(
+                'run', 'python3 scripts/start-acceptance-run.py'),
+            'verdict without the dispatched run': lambda callable: callable['jobs']['platforms']['steps'][2].__setitem__(
+                'run', 'python3 scripts/acceptance-capacity.py'),
+            'dispatch permission dropped': lambda callable: callable['jobs']['platforms'].__setitem__(
+                'permissions', {'contents': 'read', 'actions': 'read'}),
+            'unbounded wait': lambda callable: callable['jobs']['platforms'].__setitem__(
+                'timeout-minutes', '30'),
+        }
+        for name, mutate in mutations.items():
+            with self.subTest(mutation=name):
+                changed_package = copy.deepcopy(package)
+                changed_acceptance = copy.deepcopy(acceptance)
+                mutate(changed_acceptance if 'matrix called' in name else changed_package)
+                with self.assertRaises(AssertionError):
+                    assert_isolated_acceptance(changed_package, changed_acceptance)
+        unpinned = copy.deepcopy(acceptance)
+        unpinned['jobs']['safari']['steps'][0]['with'].pop('ref')
+        with self.assertRaises(AssertionError):
+            assert_isolated_acceptance(package, unpinned)
+
     def test_every_lane_is_required_and_parallelism_is_bounded(self):
         acceptance = workflow('platform-acceptance.yml')
-        self.assertEqual(set(acceptance['on']), {'workflow_call'})
+        self.assertEqual(set(acceptance['on']), {'workflow_dispatch'})
         self.assertEqual(acceptance['permissions'], {'contents': 'read'})
-        self.assertEqual(set(acceptance['jobs']), {'matrix', 'install', 'browser', 'native-browser', 'safari'})
+        self.assertEqual(set(acceptance['jobs']),
+                         {'matrix', 'install', 'browser', 'native-browser', 'safari', VERDICT})
         for name, job in acceptance['jobs'].items():
             with self.subTest(job=name):
-                self.assertNotIn('if', job)
-                self.assertNotIn('continue-on-error', job)
+                if name != VERDICT:
+                    self.assertNotIn('if', job)
                 self.assertLessEqual(int(job['timeout-minutes']), 25)
                 for step in job['steps']:
                     self.assertNotIn('continue-on-error', step)
@@ -760,7 +1006,7 @@ class PlatformAcceptanceTests(unittest.TestCase):
         self.assertEqual(observation['permissions'], {'contents': 'read'})
         job = observation['jobs']['safari']
         self.assertEqual(job['runs-on'], "${{ inputs.runner || 'macos-15' }}")
-        self.assertNotIn('continue-on-error', job)
+        assert_observation_verdict(observation)
         self.assertNotIn('if', job)
         self.assertEqual(int(job['timeout-minutes']), 25)
         for step in job['steps']:
@@ -791,7 +1037,28 @@ class PlatformAcceptanceTests(unittest.TestCase):
         self.assertEqual(upload['with']['if-no-files-found'], 'error')
         self.assertEqual(upload['with']['retention-days'], '14')
 
-    def test_macos_gecko_backends_are_scoped_to_the_supported_versions(self):
+    def test_observation_verdict_rejects_a_weakened_lane_rule(self):
+        observation = workflow('safari-macos15-observation.yml')
+
+        def step_of(document):
+            return document['jobs']['verdict']['steps'][-1]
+
+        mutations = {
+            'lane result masked': lambda document: document['jobs']['safari'].__setitem__('continue-on-error', 'true'),
+            'job conditional added': lambda document: document['jobs']['safari'].__setitem__('if', '${{ false }}'),
+            'verdict made non-blocking': lambda document: document['jobs']['verdict'].__setitem__('if', '${{ false }}'),
+            'verdict detached from the lane': lambda document: document['jobs']['verdict'].__setitem__('needs', []),
+            'run permission dropped': lambda document: document['jobs']['verdict'].__setitem__('permissions', {'contents': 'read'}),
+            'token dropped': lambda document: step_of(document)['env'].pop('GITHUB_TOKEN'),
+            'lane name dropped': lambda document: step_of(document)['env'].pop('REQUIRED_LANES'),
+            'script swapped for a no-op': lambda document: step_of(document).__setitem__('run', 'true'),
+        }
+        for name, mutate in mutations.items():
+            with self.subTest(mutation=name):
+                document = copy.deepcopy(observation)
+                mutate(document)
+                with self.assertRaises(AssertionError):
+                    assert_observation_verdict(document)
         jobs = workflow('platform-acceptance.yml')['jobs']
         browser = jobs['browser']['env']
         native = jobs['native-browser']['env']

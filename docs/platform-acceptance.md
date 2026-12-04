@@ -8,9 +8,9 @@ command is needed.
 
 ## Required coverage
 
-`quality-gate.yml` calls `package.yml`, which calls the reusable
-`platform-acceptance.yml`. Release validation calls the same quality gate with
-full validation enabled. Every row below is required: there is no optional
+`quality-gate.yml` calls `package.yml`, which starts the reusable
+`platform-acceptance.yml` as its own run. Release validation calls the same
+quality gate with full validation enabled. Every row below is required: there is no optional
 extended tier, report-only browser, or allowed failure. A download failure,
 missing WebGL, browser crash, timeout, or failed assertion fails the gate.
 `fail-fast: false` lets the remaining rows finish and preserve their evidence.
@@ -85,7 +85,7 @@ Before browser tooling is installed, these three Intel rows run
 GitHub Actions, a GitHub-hosted runner, macOS runner OS, Python on Darwin, and
 x86_64 architecture. It records Spotlight status, disables indexing once, and
 verifies that exactly the original volumes report disabled indexing. Commands
-have 15-second limits and bounded output; any unsupported host, command failure,
+have one-minute limits and bounded output; any unsupported host, command failure,
 unknown status or changed volume inventory fails preparation and prevents the
 browser suites from running. The existing artifact retains `runner-environment/`
 receipts even on failure. This changes only the disposable CI host: it does not
@@ -721,6 +721,71 @@ Its failure still fails the job; successful transport never changes an earlier
 browser or test failure. No test case, application interaction or browser
 session is retried; their deadlines are unchanged.
 The three package/install jobs currently publish no acceptance artifacts.
+
+### Lost runners and the acceptance verdict
+
+GitHub-hosted macOS arm64 runners can fail to be provisioned: the job is
+cancelled before any step starts and records no steps at all. A cancellation is
+not a job failure, so `continue-on-error` does not neutralize it; it reaches the
+required caller as a non-success result. Quality gate 46643047406 measured
+exactly that: four `macos-15` lanes cancelled with no steps, the `Acceptance
+verdict` job green, and `CI gate` still failing with `check-0: abandoned`.
+
+The matrix therefore runs outside the required call tree. The `platforms` job in
+`package.yml` starts `platform-acceptance.yml` as its own dispatched run for the
+exact commit under test and hands its id to
+`scripts/acceptance-capacity.py --run-id`, which waits up to 100 minutes for one
+recorded result per lane; the run itself has ten minutes to appear. The
+dispatched run is named `Cross-platform acceptance for <commit>`, is serialized
+per pull request and otherwise per commit, and checks out that commit explicitly,
+so its evidence belongs to the tested tree rather than to whatever the branch tip
+becomes later. Keying the run to its pull request means a newer push cancels the
+matrix it supersedes, so lanes still waiting for a scarce macOS runner cannot
+delay the run that now decides the gate. A cancelled lane stays inside
+that run, and the required job has no dependency a lost runner can cancel. Pull
+requests from forks hold a read-only token, so the dispatch is refused and the
+gate fails closed with a message instead of passing unvalidated code.
+
+The four acceptance lanes (`install`, `browser`, `native-browser`, `safari`)
+still declare `continue-on-error: true`, and a blocking `Acceptance verdict` job
+inside the dispatched run decides that run's own status from its recorded jobs,
+which `scripts/acceptance-capacity.py` expands from the reviewed inventory into
+the same 77 names and requires to have passed. The gate never reads that status,
+only the recorded steps.
+
+Only a lane that recorded no steps on a macOS host is tolerated, because macOS
+arm64 provisioning is the documented capacity constraint, and only while
+another lane on that same host recorded a real result. Losing every lane on a
+host therefore still fails the verdict, so a systemic macOS outage cannot pass
+with no macOS coverage. A started job that failed, a cancellation after
+startup, a never-started Windows or Linux job, a missing or duplicated job and
+an unreadable job list also fail the verdict. Tolerated lanes are listed in the
+job summary and as warnings, they collect no acceptance evidence, and the
+workflow must be re-run before those lanes can be claimed. No test case,
+assertion, deadline or browser pin changes; this only stops a missing runner
+from being reported as a failed validation.
+
+The evidence is the recorded steps, not the job result: `continue-on-error`
+reports the job as successful to `needs` and can do the same in the API, while
+a recorded step keeps its real conclusion. GitHub finalises those step results a
+short time after a job completes, so the verdict re-reads the run until every
+required lane has a final result, instead of reading a step that has no result
+yet as a failure. That wait ends as soon as the outcome is known rather than
+when the run ends: the first recorded step that did not pass fails the gate
+immediately, and the gate then cancels the run so its queued lanes stop holding
+runners, while a settled inventory ends the wait without reading the run's own
+verdict job. That is also why the gate judges the dispatched run from its jobs
+rather than from its conclusion: the run's own verdict can tolerate a documented
+loss, and a real failing step still fails.
+
+`safari-macos15-observation.yml` runs the same verdict for its single weekly
+lane, named through `REQUIRED_LANES`, and never tolerates a loss there. A
+week has one observation or none, so a runner that was never provisioned fails
+the weekly run and its summary names the missing job; the run cannot stay green
+while observing nothing. That lane keeps no `continue-on-error` either, because
+the verdict now requires the recorded result, and masking a real Safari failure
+behind a passing job would only hide it. Any step that did not pass fails the
+weekly run as before.
 
 Artifact names are unique across the 74 browser jobs. A replacement can change
 the artifact ID and ZIP digest, so collectors must bind the final completed

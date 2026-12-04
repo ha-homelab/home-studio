@@ -53,8 +53,33 @@ jobs:
         run: python scripts/test-ha-neighborhood.py
       - name: Verify native AI authentication, session boundaries and cancellation
         run: python scripts/test-ha-ai.py
+  # The matrix runs as its own dispatched run: a lane cancelled for lack of a
+  # runner would otherwise propagate to this job as a non-success result and
+  # keep the required gate red. This job starts that run for this exact commit,
+  # waits for it, and judges its recorded steps.
   platforms:
-    uses: ./.github/workflows/platform-acceptance.yml
+    name: Cross-platform acceptance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Start the isolated acceptance run for this commit
+        id: acceptance
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DISPATCH_REF: ${{ github.head_ref || github.ref_name }}
+          ACCEPTANCE_PR: ${{ github.event.pull_request.number }}
+        run: python3 scripts/start-acceptance-run.py --commit "$GITHUB_SHA" --output "$GITHUB_OUTPUT"
+      - name: Require a recorded result from every acceptance lane
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ACCEPTANCE_RUN_ID: ${{ steps.acceptance.outputs.run-id }}
+        run: python3 scripts/acceptance-capacity.py --run-id "$ACCEPTANCE_RUN_ID" --wait-timeout 6000 --cancel-decided-run
   i18n:
     name: Language switching and project preservation
     runs-on: ubuntu-latest
@@ -63,7 +88,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '22'
       - name: Install isolated language browser tools
@@ -112,7 +137,7 @@ jobs:
         run: python3 scripts/test-intel-macos-ci.py
       - name: Build and install a fictional home in an isolated directory
         run: python3 scripts/test-public-package.py
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '22'
       - name: Verify camera tours and bounded local recording

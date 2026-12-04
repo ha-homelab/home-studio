@@ -36,7 +36,7 @@ def indexing_command(path, disable=False):
     command = (['/usr/bin/sudo', '-n', '/usr/bin/mdutil', '-a', '-i', 'off']
                if disable else ['/usr/bin/mdutil', '-a', '-s'])
     record = {'preparationOnly': True, 'command': command, 'startedAt': utc_now(),
-              'timeoutSeconds': 15, 'outputLimitCharacters': 4096}
+              'timeoutSeconds': 60, 'outputLimitCharacters': 4096}
     started = time.monotonic()
     def capture(value):
         if isinstance(value, bytes):
@@ -47,7 +47,7 @@ def indexing_command(path, disable=False):
         environment = os.environ.copy()
         environment['LC_ALL'] = 'C'
         result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                text=True, check=False, timeout=15, env=environment)
+                                text=True, check=False, timeout=60, env=environment)
         record.update(exitCode=result.returncode,
                       status='completed' if result.returncode == 0 else 'failed')
         stdout, stderr = result.stdout, result.stderr
