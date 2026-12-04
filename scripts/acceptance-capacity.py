@@ -8,7 +8,9 @@ result from its recorded steps: the required gate starts the run, waits for one
 recorded result per lane, and judges it here instead of inheriting a
 cancellation from it. That wait ends at the first definite failure, which can be
 decided long before the run finishes, and otherwise at the last lane, without
-waiting for the run wrapper or its own verdict job.
+waiting for the run wrapper or its own verdict job. A job-list read the API
+cannot answer right now is read again within that wait instead of deciding the
+verdict, because a gateway or service error is not a lane result.
 
 Step results are the evidence because `continue-on-error` hides a job result
 from `needs` and can hide it from the job's own conclusion, while the recorded
@@ -54,6 +56,9 @@ DISPLAY_NAMES = {
 }
 PASSING_STEP_RESULTS = {'success', 'skipped', 'neutral'}
 LOST_JOB_CONCLUSIONS = {'cancelled', 'failure'}
+# The jobs API answers these while it is briefly unavailable or throttling, so
+# the same read can succeed and none of them is a lane result.
+REPEATABLE_HTTP_STATUS = {408, 429, 500, 502, 503, 504}
 HOST_PATTERN = re.compile(r'\(([^(),]+)(?:,|\))')
 
 
@@ -163,15 +168,36 @@ def decided(lanes, jobs):
     return 'settled' if all(state == 'final' for state, _ in states) else None
 
 
+def repeatable(error):
+    """Report whether another read of the same job list can succeed."""
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code in REPEATABLE_HTTP_STATUS
+    return isinstance(error, (urllib.error.URLError, TimeoutError, ConnectionError))
+
+
 def watch(lanes, read, timeout=300, interval=20, clock=time.monotonic, sleep=time.sleep):
-    """Read the recorded jobs until the verdict is decided or the wait is spent."""
-    deadline, jobs = clock() + timeout, read()
+    """Read the recorded jobs until the verdict is decided or the wait is spent.
+
+    A read that fails repeatably is not a lane result: the wait keeps its
+    deadline and reads again. Only a read that another attempt cannot fix, or
+    the spent deadline, ends the wait with an error.
+    """
+    deadline, error = clock() + timeout, None
     while True:
-        state = decided(lanes, jobs)
-        if state is not None or clock() >= deadline:
-            return jobs, state
+        try:
+            jobs = read()
+        except (urllib.error.URLError, OSError) as failure:
+            if not repeatable(failure):
+                raise
+            error = failure
+        else:
+            error = None
+            state = decided(lanes, jobs)
+            if state is not None or clock() >= deadline:
+                return jobs, state
+        if error is not None and clock() >= deadline:
+            raise error
         sleep(interval)
-        jobs = read()
 
 
 def evaluate(lanes, jobs, tolerate_lost=True):

@@ -289,6 +289,56 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(len(outcome['failures']), 1)
         self.assertIn('not final yet', outcome['failures'][0])
 
+    def test_a_repeatable_read_failure_is_not_a_verdict(self):
+        lanes = capacity.required_lanes()[:1]
+        pages = iter([urllib.error.HTTPError('url', 502, 'Bad Gateway', {}, None),
+                      [passing_job(lanes[0]['name'])]])
+
+        def read():
+            page = next(pages)
+            if isinstance(page, Exception):
+                raise page
+            return page
+
+        jobs, state = capacity.watch(lanes, read, timeout=60, interval=0,
+                                     clock=lambda: 0, sleep=lambda _: None)
+        self.assertEqual(state, 'settled')
+        self.assertEqual(capacity.evaluate(lanes, jobs)['failures'], [])
+
+    def test_a_refused_read_fails_closed_without_waiting(self):
+        lanes = capacity.required_lanes()[:1]
+        refused = urllib.error.HTTPError('url', 403, 'Forbidden', {}, None)
+
+        def read():
+            raise refused
+
+        with self.assertRaises(urllib.error.HTTPError):
+            capacity.watch(lanes, read, timeout=6000, interval=0,
+                           clock=lambda: 0, sleep=lambda _: None)
+
+    def test_an_unreadable_payload_is_not_waited_for(self):
+        lanes = capacity.required_lanes()[:1]
+
+        def read():
+            raise ValueError('Expecting value')
+
+        with self.assertRaises(ValueError):
+            capacity.watch(lanes, read, timeout=6000, interval=0,
+                           clock=lambda: 0, sleep=lambda _: None)
+
+    def test_unrepeatable_reads_fail_closed_when_the_wait_is_spent(self):
+        lanes = capacity.required_lanes()[:1]
+        unavailable = urllib.error.HTTPError('url', 503, 'Service Unavailable', {}, None)
+
+        def read():
+            raise unavailable
+
+        clock = iter([0, 0, 61])
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            capacity.watch(lanes, read, timeout=60, interval=0,
+                           clock=lambda: next(clock), sleep=lambda _: None)
+        self.assertEqual(caught.exception.code, 503)
+
 
 class RunReaderTests(unittest.TestCase):
     def test_pagination_reads_every_recorded_job(self):
@@ -326,7 +376,9 @@ class RunReaderTests(unittest.TestCase):
                                                    'GITHUB_RUN_ID': '42', 'GITHUB_TOKEN': 'token'}), \
                 unittest.mock.patch.object(capacity, 'fetch_jobs', side_effect=unreadable), \
                 contextlib.redirect_stdout(output):
-            self.assertEqual(capacity.main([]), 1)
+            # A failing read is repeated until the wait is spent, so this call
+            # spends no budget and still fails closed.
+            self.assertEqual(capacity.main(['--wait-timeout', '0']), 1)
         self.assertIn('Cannot read the recorded jobs for this run:', output.getvalue())
         self.assertIn('network down', output.getvalue())
 

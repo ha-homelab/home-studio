@@ -15,6 +15,14 @@ changes, and the full tier still covers the historical Playwright snapshots,
 beta channels, historical Chrome for Testing builds, touch profiles, Waterfox
 6.7.5, the Intel macOS comparisons and the masked-renderer row.
 
+### Fixed
+
+- The acceptance verdict repeats a job-list read that the jobs API cannot
+answer right now at its polling interval within the 100-minute budget, instead
+of failing the gate on the first `502` or `503`. A refused read, an unparseable
+response and the spent wait still fail closed; no lane result, test case,
+deadline or browser pin changes.
+
 ## [1.5.0] - Door hinge side and opening direction
 
 ### Added
