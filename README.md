@@ -496,11 +496,14 @@ for two-floor drawing, furniture dragging, preview orbit, and graphics recovery
 in the browser editor. See [browser compatibility](docs/browser-compatibility.md)
 for rendering budgets, measured coverage, and a safe bug-report checklist.
 The public CI gate also requires [cross-platform acceptance](docs/platform-acceptance.md):
-package installation on Linux, Windows, and macOS; pinned Chromium, Firefox,
-and WebKit generations; Chrome and Edge channels; native Firefox and Waterfox;
-and native Safari on macOS. Phone and tablet viewport checks supplement desktop
-coverage. The linked matrix distinguishes emulation from physical-device testing
-and records the exact versions actually launched.
+package installation on Linux, Windows, and macOS; the current pinned Chromium,
+Firefox, and WebKit engines plus the installed Chrome channel; native Firefox
+stable/ESR and Waterfox; and native Safari on macOS. The complete matrix adds
+older Playwright snapshots, Chrome and Edge beta channels, historical Chrome for
+Testing builds, and phone and tablet viewport checks, and runs nightly on the
+default branch. The linked document distinguishes emulation from physical-device
+testing, records the exact versions actually launched, and names the rows each
+tier requires.
 These are development tools only;
 users do not need Node.js or Playwright to draw, compile, or install a plan.
 The browser test exports a real drawing and installs that exact file's package

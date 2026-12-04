@@ -23,6 +23,10 @@ fails. A lane configured through `REQUIRED_LANES` never tolerates a loss: a
 single weekly observation with no recorded result has observed nothing, so
 reporting it green would erase the signal it exists to provide.
 
+`--tier` chooses the reviewed inventory this verdict requires: `core` is the
+subset a pull request gate starts, `full` the complete nightly matrix. A run
+judges the same tier it started.
+
 Any lane whose recorded step did not pass, a missing or ambiguous job, and an
 unreadable job list always fail.
 """
@@ -62,11 +66,11 @@ def _expander():
     return module
 
 
-def required_lanes(manifest_path=MANIFEST):
+def required_lanes(manifest_path=MANIFEST, tier='full'):
     """Name every job the required acceptance workflow must record."""
     expander = _expander()
     manifest = expander.load_manifest(Path(manifest_path))
-    rows = expander.expand(manifest)
+    rows = expander.expand(manifest, tier)
     install = [{'lane': 'install', 'host': host, 'name': DISPLAY_NAMES['install'].format(os=host)}
                for host in manifest['platforms']]
     browser = [{'lane': 'browser', 'host': row['os'],
@@ -254,6 +258,8 @@ def render(outcome):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--manifest', type=Path, default=MANIFEST)
+    parser.add_argument('--tier', choices=('core', 'full'), default='full',
+                        help='Reviewed tier this run must record (default: full)')
     parser.add_argument('--jobs-from', type=Path,
                         help='Read the recorded jobs from this JSON file instead of the run')
     parser.add_argument('--run-id', default=None,
@@ -266,7 +272,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     configured = os.environ.get('REQUIRED_LANES', '').strip()
     try:
-        lanes = named_lanes(configured) if configured else required_lanes(args.manifest)
+        lanes = named_lanes(configured) if configured else required_lanes(args.manifest, args.tier)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
         print(f'::error::Cannot read the required acceptance inventory: {error}')
         return 1

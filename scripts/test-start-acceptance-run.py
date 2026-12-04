@@ -32,8 +32,8 @@ class Opener:
         return io.BytesIO(json.dumps(self.pages.pop(0)).encode())
 
 
-def run(title=starter.TITLE.format(commit=COMMIT), status='completed', created=CREATED,
-        identifier=7):
+def run(title=None, status='completed', created=CREATED, identifier=7):
+    title = title or starter.run_title(COMMIT)
     return {'id': identifier, 'name': title, 'display_title': title, 'status': status,
             'conclusion': 'success', 'created_at': created,
             'html_url': f'https://github.com/o/r/actions/runs/{identifier}'}
@@ -67,7 +67,8 @@ class DispatchTests(unittest.TestCase):
                 return super().__call__(request, timeout)
 
         starter.dispatch('owner/repo', 'feature', COMMIT, 'token', opener=Body([{}]))
-        self.assertEqual(captured['body'], {'ref': 'feature', 'inputs': {'commit': COMMIT}})
+        self.assertEqual(captured['body'],
+                         {'ref': 'feature', 'inputs': {'commit': COMMIT, 'tier': 'core'}})
 
     def test_dispatch_names_the_pull_request_that_the_matrix_belongs_to(self):
         captured = {}
@@ -79,11 +80,31 @@ class DispatchTests(unittest.TestCase):
 
         starter.dispatch('owner/repo', 'feature', COMMIT, 'token', 166, opener=Body([{}]))
         self.assertEqual(captured['body'],
-                         {'ref': 'feature', 'inputs': {'commit': COMMIT, 'pr': '166'}})
+                         {'ref': 'feature', 'inputs': {'commit': COMMIT, 'pr': '166', 'tier': 'core'}})
+
+    def test_dispatch_records_the_reviewed_tier_in_the_run_identity(self):
+        captured = {}
+
+        class Body(Opener):
+            def __call__(self, request, timeout):
+                captured['body'] = json.loads(request.data)
+                return super().__call__(request, timeout)
+
+        starter.dispatch('owner/repo', 'feature', COMMIT, 'token', tier='full', opener=Body([{}]))
+        self.assertEqual(captured['body'],
+                         {'ref': 'feature', 'inputs': {'commit': COMMIT, 'tier': 'full'}})
+        self.assertEqual(starter.run_title(COMMIT, 'full'),
+                         f'Cross-platform acceptance (full) for {COMMIT}')
+        self.assertEqual(starter.run_title(COMMIT), f'Cross-platform acceptance for {COMMIT}')
+
+    def test_a_core_wait_ignores_the_full_run_for_the_same_commit(self):
+        pages = [{'workflow_runs': [run(title=starter.run_title(COMMIT, 'full'))]},
+                 {'workflow_runs': [run()]}]
+        self.assertEqual(wait(Opener(pages), tier='core')['id'], 7)
 
     def test_wait_ignores_other_commits_and_runs_from_before_the_dispatch(self):
         pages = [
-            {'workflow_runs': [run(title=starter.TITLE.format(commit='b' * 40)),
+            {'workflow_runs': [run(title=starter.run_title('b' * 40)),
                                run(created='2026-12-01T10:00:00Z', identifier=5)]},
             {'workflow_runs': [run(created=CREATED, identifier=9)]},
         ]

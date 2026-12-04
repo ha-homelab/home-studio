@@ -1,5 +1,20 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- Pull request validation now requires a reviewed `core` acceptance tier of 25
+executions: all three engines at the current Playwright snapshot, the installed
+Chrome stable channel, native Firefox stable and ESR, native Waterfox 6.7.6 and
+package installation on Linux, Windows and macOS, plus native Safari. The
+complete 77-execution matrix still runs nightly on the default branch and on a
+manual dispatch with `tier: full`; the verdict requires exactly the tier its run
+started. No test case, assertion, deadline, browser pin or artifact format
+changes, and the full tier still covers the historical Playwright snapshots,
+beta channels, historical Chrome for Testing builds, touch profiles, Waterfox
+6.7.5, the Intel macOS comparisons and the masked-renderer row.
+
 ## [1.5.0] - Door hinge side and opening direction
 
 ### Added

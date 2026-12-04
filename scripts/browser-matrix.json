@@ -19,6 +19,25 @@
       "cft": "mac-arm64"
     }
   },
+  "core": {
+    "playwright": "current",
+    "profiles": [
+      "desktop"
+    ],
+    "channels": [
+      "chrome"
+    ],
+    "chrome_for_testing": [],
+    "native": {
+      "firefox": [
+        "153.5.0esr",
+        "158.0"
+      ],
+      "waterfox": [
+        "6.7.6"
+      ]
+    }
+  },
   "additional_targets": {
     "macos-15-intel": {
       "system": "macos",

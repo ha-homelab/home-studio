@@ -23,7 +23,15 @@ from datetime import datetime, timedelta, timezone
 
 API = 'https://api.github.com'
 WORKFLOW = 'platform-acceptance.yml'
-TITLE = 'Cross-platform acceptance for {commit}'
+# The tier is part of the title so the gate cannot attribute a manual full run
+# to its core dispatch, or the other way around.
+TITLE = 'Cross-platform acceptance{scope} for {commit}'
+TIERS = ('core', 'full')
+
+
+def run_title(commit, tier='core'):
+    """Name the dispatched run with the tier it validates."""
+    return TITLE.format(scope='' if tier == 'core' else ' (full)', commit=commit)
 
 
 def request(url, token, payload=None, opener=urllib.request.urlopen):
@@ -39,9 +47,9 @@ def request(url, token, payload=None, opener=urllib.request.urlopen):
     return json.loads(content) if content else {}
 
 
-def dispatch(repository, reference, commit, token, pr='', opener=urllib.request.urlopen):
+def dispatch(repository, reference, commit, token, pr='', tier='core', opener=urllib.request.urlopen):
     """Ask GitHub to run the acceptance workflow against this commit."""
-    inputs = {'commit': commit}
+    inputs = {'commit': commit, 'tier': tier}
     if pr:
         inputs['pr'] = str(pr)
     request(f'{API}/repos/{repository}/actions/workflows/{WORKFLOW}/dispatches', token,
@@ -59,9 +67,9 @@ def recorded_runs(repository, token, opener=urllib.request.urlopen):
 
 
 def find_run(repository, commit, token, since, timeout, interval=20,
-             clock=time.monotonic, sleep=time.sleep, opener=urllib.request.urlopen):
+             clock=time.monotonic, sleep=time.sleep, opener=urllib.request.urlopen, tier='core'):
     """Wait for the run this dispatch started, then hand it to the verdict."""
-    title = TITLE.format(commit=commit)
+    title = run_title(commit, tier)
     deadline = clock() + timeout
     while True:
         started = [run for run in recorded_runs(repository, token, opener)
@@ -86,6 +94,8 @@ def main(argv=None):
     parser.add_argument('--pr', default=os.environ.get('ACCEPTANCE_PR', ''),
                         help='Pull request the matrix belongs to, when it validates one')
     parser.add_argument('--interval', type=int, default=20)
+    parser.add_argument('--tier', choices=TIERS, default='core',
+                        help='Reviewed coverage tier the dispatched run must validate')
     parser.add_argument('--output', default=os.environ.get('GITHUB_OUTPUT', ''))
     args = parser.parse_args(argv)
     token = os.environ.get('GITHUB_TOKEN', '')
@@ -95,9 +105,9 @@ def main(argv=None):
         return 1
     since = (datetime.now(timezone.utc) - timedelta(seconds=60)).isoformat().replace('+00:00', 'Z')
     try:
-        dispatch(args.repository, args.ref, args.commit, token, args.pr)
+        dispatch(args.repository, args.ref, args.commit, token, args.pr, args.tier)
         run = find_run(args.repository, args.commit, token, since, args.timeout,
-                       args.interval)
+                       args.interval, tier=args.tier)
     except (urllib.error.URLError, ValueError, OSError, TimeoutError) as error:
         print(f'::error::Cannot start or read the acceptance run for {args.commit}: {error}')
         return 1

@@ -110,6 +110,56 @@ class BrowserMatrixTests(unittest.TestCase):
             self.assertEqual(native, {('firefox', '158.0'), ('firefox', '153.5.0esr'),
                                       ('waterfox', '6.7.5'), ('waterfox', '6.7.6')})
 
+    def test_core_tier_is_a_named_subset_of_the_full_matrix(self):
+        core = matrix.expand(self.manifest, 'core')
+        for name in ('browser', 'native'):
+            self.assertLess({(row['os'], row['id']) for row in core[name]['include']},
+                            {(row['os'], row['id']) for row in self.rows[name]['include']})
+        self.assertEqual(len(core['browser']['include']), 12)
+        self.assertEqual(len(core['native']['include']), 9)
+        for platform_os in self.manifest['platforms']:
+            rows = [row for row in core['browser']['include'] if row['os'] == platform_os]
+            self.assertEqual({row['engine'] for row in rows if not row['channel']},
+                             {'chromium', 'firefox', 'webkit'})
+            self.assertEqual({row['playwright'] for row in rows},
+                             {self.manifest['current_playwright']})
+            self.assertEqual({row['profile'] for row in rows}, {'desktop'})
+            self.assertEqual({row['channel'] for row in rows if row['channel']}, {'chrome'})
+            native = {(row['product'], row['version']) for row in core['native']['include']
+                      if row['os'] == platform_os}
+            self.assertEqual(native, {('firefox', '153.5.0esr'), ('firefox', '158.0'),
+                                      ('waterfox', '6.7.6')})
+        self.assertEqual(matrix.expand(self.manifest, 'full'), self.rows)
+        with self.assertRaises(ValueError):
+            matrix.expand(self.manifest, 'optional')
+
+    def test_core_tier_excludes_comparison_and_variant_rows(self):
+        core = matrix.expand(self.manifest, 'core')
+        for name in ('browser', 'native'):
+            for row in core[name]['include']:
+                self.assertIn(row['os'], self.manifest['platforms'])
+                self.assertNotIn('renderer_visibility', row)
+        self.assertIn('firefox-153.5.0esr-masked-renderer',
+                      {row['id'] for row in self.rows['native']['include']})
+        self.assertEqual(sum(len(value['include']) for value in core.values()) + 4, 25)
+
+    def test_core_tier_rejects_a_policy_the_manifest_cannot_supply(self):
+        changes = [
+            ('playwright', '0.0.1', 'known Playwright snapshot'),
+            ('profiles', ['television'], 'known profiles'),
+            ('channels', ['firefox-nightly'], 'known browser channels'),
+            ('chrome_for_testing', ['999.0.8010.1'], 'known Chrome for Testing'),
+            ('native', {'safari': ['26.0']}, 'known native products'),
+            ('native', {'firefox': ['999.0']}, 'known firefox versions'),
+            ('extra', True, 'must name'),
+        ]
+        for key, value, error in changes:
+            with self.subTest(key=key, value=value):
+                manifest = copy.deepcopy(self.manifest)
+                manifest['core'][key] = value
+                with self.assertRaisesRegex(ValueError, error):
+                    matrix.expand(manifest, 'core')
+
     def test_two_preceding_chrome_majors_have_pinned_official_archives(self):
         chrome_inventory = self.manifest['chrome_for_testing']
         stable = int(chrome_inventory['stable_at_review'].split('.')[0])
