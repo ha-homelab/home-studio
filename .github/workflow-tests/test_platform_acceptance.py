@@ -116,17 +116,26 @@ def assert_observation_verdict(document):
 
 def assert_isolated_acceptance(package, acceptance):
     """The matrix must run outside the required call tree, judged from its run."""
-    assert set(acceptance['on']) == {'workflow_dispatch'}, acceptance['on']
+    assert set(acceptance['on']) == {'workflow_dispatch', 'schedule'}, acceptance['on']
     inputs = acceptance['on']['workflow_dispatch']['inputs']
     assert inputs['commit']['required'] == 'true', inputs['commit']
     assert inputs['pr'] == {'description': 'Pull request the matrix belongs to, when it validates one',
                             'type': 'string', 'default': ''}, inputs['pr']
-    assert acceptance['run-name'] == 'Cross-platform acceptance for ${{ inputs.commit }}', \
-        acceptance['run-name']
+    # The required gate starts the core tier; the full inventory is nightly.
+    assert inputs['tier'] == {'description': 'Reviewed coverage tier this run must validate',
+                              'type': 'choice', 'options': ['core', 'full'],
+                              'default': 'core'}, inputs['tier']
+    assert acceptance['on']['schedule'] == [{'cron': '17 3 * * *'}], acceptance['on']['schedule']
+    assert acceptance['env'] == {'ACCEPTANCE_TIER': "${{ inputs.tier || 'full' }}"}, \
+        acceptance.get('env')
+    assert acceptance['run-name'] == (
+        "Cross-platform acceptance${{ (inputs.tier || 'full') == 'full' && ' (full)' || '' }}"
+        ' for ${{ inputs.commit || github.sha }}'), acceptance['run-name']
     # One matrix per pull request, so a superseded push stops holding the hosted
     # runners its successor needs; a bare commit still serialises its own runs.
-    assert acceptance['concurrency'] == {'group': 'acceptance-${{ inputs.pr || inputs.commit }}',
-                                        'cancel-in-progress': 'true'}, acceptance['concurrency']
+    assert acceptance['concurrency'] == {
+        'group': "acceptance-${{ inputs.pr || inputs.commit || 'nightly' }}",
+        'cancel-in-progress': 'true'}, acceptance['concurrency']
     job = package['jobs']['platforms']
     assert 'uses' not in job, job.get('uses')
     assert job['permissions'] == {'contents': 'read', 'actions': 'write'}, job['permissions']
@@ -134,9 +143,12 @@ def assert_isolated_acceptance(package, acceptance):
     # for the run to appear, so its own limit must stay above that.
     assert int(job['timeout-minutes']) == 120, job['timeout-minutes']
     steps = [step for step in job['steps'] if 'run' in step]
+    # The gate must state the tier it starts and the tier it requires, so a
+    # missing default can never quietly demand the nightly inventory.
     assert [step['run'].strip() for step in steps] == [
-        'python3 scripts/start-acceptance-run.py --commit "$GITHUB_SHA" --output "$GITHUB_OUTPUT"',
-        'python3 scripts/acceptance-capacity.py --run-id "$ACCEPTANCE_RUN_ID" '
+        'python3 scripts/start-acceptance-run.py --commit "$GITHUB_SHA" --tier core '
+        '--output "$GITHUB_OUTPUT"',
+        'python3 scripts/acceptance-capacity.py --run-id "$ACCEPTANCE_RUN_ID" --tier core '
         '--wait-timeout 6000 --cancel-decided-run',
     ], [step['run'] for step in steps]
     start, verdict = steps
@@ -148,7 +160,8 @@ def assert_isolated_acceptance(package, acceptance):
     for name, lane in acceptance['jobs'].items():
         for step in lane['steps']:
             if step.get('uses', '').startswith('actions/checkout@'):
-                assert step['with'].get('ref') == '${{ inputs.commit }}', (name, step['with'])
+                assert step['with'].get('ref') == '${{ inputs.commit || github.sha }}', \
+                    (name, step['with'])
 
 
 class PlatformAcceptanceTests(unittest.TestCase):
@@ -705,8 +718,11 @@ class PlatformAcceptanceTests(unittest.TestCase):
         self.assertEqual(verdict.get('needs'), ['matrix', *LANES])
         runs = [step for step in verdict['steps'] if 'run' in step]
         self.assertEqual(len(runs), 1)
-        self.assertEqual(runs[0].get('run'), 'python3 ' + VERDICT_SCRIPT)
+        self.assertEqual(runs[0].get('run'),
+                         'python3 ' + VERDICT_SCRIPT + ' --tier "$ACCEPTANCE_TIER"')
         self.assertEqual(runs[0].get('env'), {'GITHUB_TOKEN': '${{ github.token }}'})
+        self.assertEqual(acceptance.get('env'),
+                         {'ACCEPTANCE_TIER': "${{ inputs.tier || 'full' }}"})
         self.assertEqual(workflow('package.yml')['jobs']['platforms']['permissions'],
                          {'contents': 'read', 'actions': 'write'})
 
@@ -805,6 +821,25 @@ class PlatformAcceptanceTests(unittest.TestCase):
                 mutate(changed_acceptance if 'matrix called' in name else changed_package)
                 with self.assertRaises(AssertionError):
                     assert_isolated_acceptance(changed_package, changed_acceptance)
+        for name, mutate in {
+            'nightly full matrix dropped': lambda document: document['on'].pop('schedule'),
+            'nightly matrix downgraded to core': lambda document: document['env'].__setitem__(
+                'ACCEPTANCE_TIER', 'core'),
+            'gate dispatch without a reviewed tier': lambda document: document['jobs']['platforms']['steps'][1].__setitem__(
+                'run', 'python3 scripts/start-acceptance-run.py --commit "$GITHUB_SHA" '
+                       '--output "$GITHUB_OUTPUT"'),
+        }.items():
+            with self.subTest(mutation=name):
+                if name.startswith('gate'):
+                    changed_package = copy.deepcopy(package)
+                    mutate(changed_package)
+                    with self.assertRaises(AssertionError):
+                        assert_isolated_acceptance(changed_package, acceptance)
+                    continue
+                changed_acceptance = copy.deepcopy(acceptance)
+                mutate(changed_acceptance)
+                with self.assertRaises(AssertionError):
+                    assert_isolated_acceptance(package, changed_acceptance)
         unpinned = copy.deepcopy(acceptance)
         unpinned['jobs']['safari']['steps'][0]['with'].pop('ref')
         with self.assertRaises(AssertionError):
@@ -812,7 +847,7 @@ class PlatformAcceptanceTests(unittest.TestCase):
 
     def test_every_lane_is_required_and_parallelism_is_bounded(self):
         acceptance = workflow('platform-acceptance.yml')
-        self.assertEqual(set(acceptance['on']), {'workflow_dispatch'})
+        self.assertEqual(set(acceptance['on']), {'workflow_dispatch', 'schedule'})
         self.assertEqual(acceptance['permissions'], {'contents': 'read'})
         self.assertEqual(set(acceptance['jobs']),
                          {'matrix', 'install', 'browser', 'native-browser', 'safari', VERDICT})
@@ -841,7 +876,8 @@ class PlatformAcceptanceTests(unittest.TestCase):
         self.assertNotIn('REPORT_ONLY', source)
         self.assertNotIn('|| true', source)
         self.assertIn('scripts/test-browser-matrix.py', source)
-        self.assertIn('scripts/browser-matrix.py --github-output "$GITHUB_OUTPUT"', source)
+        self.assertIn('scripts/browser-matrix.py --tier "$ACCEPTANCE_TIER" '
+                      '--github-output "$GITHUB_OUTPUT"', source)
 
     def test_actual_installer_viewer_and_planner_are_exercised(self):
         jobs = workflow('platform-acceptance.yml')['jobs']

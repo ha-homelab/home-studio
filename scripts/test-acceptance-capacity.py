@@ -66,6 +66,51 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(len(outcome['passed']), 1)
 
 
+class CoreTierTests(unittest.TestCase):
+    def test_core_tier_requires_the_reviewed_subset(self):
+        lanes = capacity.required_lanes(tier='core')
+        self.assertEqual(len(lanes), 25)
+        self.assertEqual(len({lane['name'] for lane in lanes}), 25)
+        self.assertEqual({lane['lane'] for lane in lanes},
+                         {'install', 'browser', 'native-browser', 'safari'})
+        self.assertLess({lane['name'] for lane in lanes},
+                        {lane['name'] for lane in capacity.required_lanes()})
+
+    def test_core_tier_keeps_every_engine_and_both_firefox_versions_on_every_host(self):
+        lanes = capacity.required_lanes(tier='core')
+        names = {lane['name'] for lane in lanes}
+        for host in ('ubuntu-24.04', 'windows-2022', 'macos-15'):
+            for target in ('chromium-156.0.8078.4-pw1.64.0-desktop',
+                           'firefox-157.0-pw1.64.0-desktop',
+                           'webkit-27.2-pw1.64.0-desktop', 'chrome-desktop'):
+                self.assertIn(f'Browser ({host}, {target})', names)
+            for target in ('firefox-153.5.0esr', 'firefox-158.0', 'waterfox-6.7.6'):
+                self.assertIn(f'Native browser ({host}, {target})', names)
+        self.assertIn('Safari (macos-15, installed stable)', names)
+        self.assertIn('Package and install (windows-2022)', names)
+
+    def test_full_only_lane_never_decides_a_core_verdict(self):
+        core = capacity.required_lanes(tier='core')
+        extra = next(lane for lane in capacity.required_lanes() if lane not in core)
+        failing = {**passing_job(extra['name']), 'conclusion': 'failure',
+                   'steps': [{'name': 'Test both synthetic viewers and the 256-item planner',
+                              'conclusion': 'failure'}]}
+        outcome = capacity.evaluate(core, [passing_job(lane['name']) for lane in core] + [failing])
+        self.assertEqual(outcome['failures'], [])
+        self.assertEqual(len(outcome['passed']), 25)
+
+    def test_command_line_core_tier_reports_its_own_inventory(self):
+        lanes = capacity.required_lanes(tier='core')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'jobs.json'
+            path.write_text(json.dumps([passing_job(lane['name']) for lane in lanes]), encoding='utf-8')
+            result = subprocess.run([sys.executable, str(SCRIPTS / 'acceptance-capacity.py'),
+                                     '--jobs-from', str(path), '--tier', 'core'],
+                                    capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('Required lanes: 25', result.stdout)
+
+
 class CapacityToleranceTests(unittest.TestCase):
     def test_lost_macos_lane_is_tolerated_while_the_host_records_results(self):
         lanes = capacity.required_lanes()

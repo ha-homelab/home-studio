@@ -74,12 +74,12 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           DISPATCH_REF: ${{ github.head_ref || github.ref_name }}
           ACCEPTANCE_PR: ${{ github.event.pull_request.number }}
-        run: python3 scripts/start-acceptance-run.py --commit "$GITHUB_SHA" --output "$GITHUB_OUTPUT"
+        run: python3 scripts/start-acceptance-run.py --commit "$GITHUB_SHA" --tier core --output "$GITHUB_OUTPUT"
       - name: Require a recorded result from every acceptance lane
         env:
           GITHUB_TOKEN: ${{ github.token }}
           ACCEPTANCE_RUN_ID: ${{ steps.acceptance.outputs.run-id }}
-        run: python3 scripts/acceptance-capacity.py --run-id "$ACCEPTANCE_RUN_ID" --wait-timeout 6000 --cancel-decided-run
+        run: python3 scripts/acceptance-capacity.py --run-id "$ACCEPTANCE_RUN_ID" --tier core --wait-timeout 6000 --cancel-decided-run
   i18n:
     name: Language switching and project preservation
     runs-on: ubuntu-latest

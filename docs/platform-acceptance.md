@@ -10,10 +10,26 @@ command is needed.
 
 `quality-gate.yml` calls `package.yml`, which starts the reusable
 `platform-acceptance.yml` as its own run. Release validation calls the same
-quality gate with full validation enabled. Every row below is required: there is no optional
-extended tier, report-only browser, or allowed failure. A download failure,
-missing WebGL, browser crash, timeout, or failed assertion fails the gate.
-`fail-fast: false` lets the remaining rows finish and preserve their evidence.
+quality gate with full validation enabled. A run validates one of two reviewed
+tiers, and `scripts/acceptance-capacity.py` requires exactly the tier it judges:
+
+- **core** — what the pull request gate starts for its exact commit: **25
+executions**. All three engines at the current Playwright snapshot and the
+installed Chrome stable channel on Linux, Windows and macOS; native Firefox
+stable **158.0**, native Firefox ESR **153.5.0esr** and native Waterfox
+**6.7.6** on all three hosts; the three package/install rows; and native Safari.
+- **full** — the complete **77-execution** inventory below. It adds the two
+historical Playwright snapshots, the beta channels, both historical Chrome for
+Testing builds, the phone and tablet profiles, Waterfox 6.7.5, the Intel macOS
+comparisons and the masked-renderer row. It runs every night on the default
+branch (`17 3 * * *`) and on a manual dispatch with `tier: full`.
+
+Every row of the tier a run validates is required: there is no report-only
+browser or allowed failure. A download failure, missing WebGL, browser crash,
+timeout, or failed assertion fails the gate. `fail-fast: false` lets the
+remaining rows finish and preserve their evidence. Restricting the per-push
+tier changes scheduling only: no test case, assertion, deadline, browser pin,
+fixture or artifact format is relaxed for either tier.
 
 The separate package-validation job has a 45-minute overall envelope. Its
 browser-tool installation step has a 12-minute limit covering `npm ci` and
@@ -41,28 +57,33 @@ The reviewed inventory is `scripts/browser-matrix.json`, checked on
 inventory-validation job:
 
 - **3 package/install rows:** Ubuntu 24.04 x64, Windows Server 2022 x64, and
-  macOS 15 ARM64, with Python 3.13 and UTF-8 mode.
+  macOS 15 ARM64, with Python 3.13 and UTF-8 mode. **Core.**
 - **27 desktop engine rows:** all three operating systems, all three engines,
-  and each of three pinned Playwright snapshots listed below.
+  and each of three pinned Playwright snapshots listed below. The core tier
+  keeps the nine rows of the current snapshot.
 - **12 branded desktop rows:** Google Chrome stable/beta and Microsoft Edge
   stable/beta on every operating system. These channels track the vendor's
   available release at installation time; their actual version is recorded.
+  The core tier keeps the three Chrome stable rows.
 - **6 historical Chrome for Testing rows:** **153.0.8010.52** and
   **154.0.8037.92** on every operating system. These were the two preceding
   Chrome majors when Google's catalog reported stable **155.0.8059.84**.
+  Full tier only.
 - **12 touch-emulation rows:** current pinned Chromium and WebKit, each with
-  phone and tablet profiles, on every operating system.
+  phone and tablet profiles, on every operating system. Full tier only.
 - **6 native Firefox rows:** official Firefox stable **158.0** and ESR
   **153.5.0esr**, on every operating system, independently of Playwright Firefox.
+  **Core.**
 - **6 native Waterfox rows:** official **6.7.5** and **6.7.6**, on every
-  operating system, including the version from the original freeze report.
+  operating system, including the version from the original freeze report. The
+  core tier keeps 6.7.6 on every host.
 - **1 native Safari row:** the Safari installed on the macOS 15 runner, driven
   through Apple's `safaridriver`. Its runtime version is recorded separately
   from the WebKit engine rows.
 - **3 Intel Mac comparison rows:** Playwright Firefox **153.0**, native Firefox
   ESR **153.5.0esr**, and native Waterfox **6.7.6** on `macos-15-intel`. These add
   x64 evidence alongside the same required ARM64 targets; all original 73
-  executions remain required.
+  executions remain required. Full tier only.
 - **1 masked-renderer row:** native Firefox ESR **153.5.0esr** on macOS 15 with
   Gecko's normal renderer sanitization enabled. It repeats all three required
   suites and retains the original 76 executions. This verifies measured-capacity
@@ -70,7 +91,7 @@ inventory-validation job:
   The lane derives expected budgets from the raw label and independently checked
   timing/readback evidence, then checks actual drawing-buffer dimensions,
   material types, shadow filtering, shadow counts and map sizes. Selected profile
-  flags alone cannot satisfy these checks.
+  flags alone cannot satisfy these checks. Full tier only.
 
 The Intel rows reuse the exact browser pins, fixtures, graphics preferences,
 and assertions of their ARM64 counterparts. They compare older Gecko's CGL
@@ -91,9 +112,9 @@ browser suites from running. The existing artifact retains `runner-environment/`
 receipts even on failure. This changes only the disposable CI host: it does not
 delete indexes, stop services, change updates, or wait for a quiet machine.
 Disabled indexing does not guarantee idle workers or passing acceptance. This
-normalizes observed background work without a desktop performance claim; all
-77 required lanes, 74 browser artifacts, 222 primary cases, and their original
-browser pins, scene quality and deadlines remain unchanged.
+normalizes observed background work without a desktop performance claim; the
+full tier's 77 lanes, 74 browser artifacts, 222 primary cases, and their
+original browser pins, scene quality and deadlines remain unchanged.
 
 Playwright **1.64.0** pins Chromium **156.0.8078.4**, Firefox **157.0**, and
 WebKit **27.2**. Playwright **1.63.0** pins Chromium **153.0.8010.12**, Firefox
@@ -735,8 +756,9 @@ The matrix therefore runs outside the required call tree. The `platforms` job in
 `package.yml` starts `platform-acceptance.yml` as its own dispatched run for the
 exact commit under test and hands its id to
 `scripts/acceptance-capacity.py --run-id`, which waits up to 100 minutes for one
-recorded result per lane; the run itself has ten minutes to appear. The
-dispatched run is named `Cross-platform acceptance for <commit>`, is serialized
+recorded result per lane of the `core` tier; the run itself has ten minutes to
+appear. The dispatched run is named `Cross-platform acceptance for <commit>`
+(`Cross-platform acceptance (full) for <commit>` for a full run), is serialized
 per pull request and otherwise per commit, and checks out that commit explicitly,
 so its evidence belongs to the tested tree rather than to whatever the branch tip
 becomes later. Keying the run to its pull request means a newer push cancels the
@@ -750,8 +772,9 @@ The four acceptance lanes (`install`, `browser`, `native-browser`, `safari`)
 still declare `continue-on-error: true`, and a blocking `Acceptance verdict` job
 inside the dispatched run decides that run's own status from its recorded jobs,
 which `scripts/acceptance-capacity.py` expands from the reviewed inventory into
-the same 77 names and requires to have passed. The gate never reads that status,
-only the recorded steps.
+the same 25 core names, or the same 77 names when the run validates the full
+tier, and requires to have passed. The gate never reads that status, only the
+recorded steps.
 
 Only a lane that recorded no steps on a macOS host is tolerated, because macOS
 arm64 provisioning is the documented capacity constraint, and only while
@@ -787,7 +810,7 @@ the verdict now requires the recorded result, and masking a real Safari failure
 behind a passing job would only hide it. Any step that did not pass fails the
 weekly run as before.
 
-Artifact names are unique across the 74 browser jobs. A replacement can change
+Artifact names are unique across the full tier's 74 browser jobs. A replacement can change
 the artifact ID and ZIP digest, so collectors must bind the final completed
 job's current API artifact and digest rather than an early provisional upload.
 The upload backend does not preserve a replaced artifact from a historical
@@ -989,7 +1012,7 @@ case first, otherwise the failed 24-room case, only when the primary receipt
 records Apple Software Renderer or a masked renderer with a measured slow
 raster probe. It uses the same verified installation, source and preferences.
 The primary failure remains required and unchanged; this is not an acceptance
-retry and does not add or replace any of the 77 required lanes.
+retry and does not add or replace any of the 77 full-tier lanes.
 
 The separate `diagnostics/first-frame/` directory contains `diagnostic.json`,
 `draws.jsonl`, and the browser's durable log and report. The diagnostic uses
@@ -1018,8 +1041,8 @@ capture nor incomplete capture changes the failed primary receipt.
 
 ## Boundaries of a green result
 
-A successful matrix covers the inventory above, not every past browser or
-hardware combination. Windows Server 2022 is not the reporter's Windows 11
+A successful matrix covers the inventory of its tier above, not every past
+browser or hardware combination. Windows Server 2022 is not the reporter's Windows 11
 machine. Intel Mac coverage is limited to the three explicit comparison rows. Hosted
 VM renderers do not reproduce all GPUs, drivers, extensions, browser policies,
 or hardware-acceleration settings.
