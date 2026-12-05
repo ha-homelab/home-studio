@@ -83,7 +83,14 @@ def retrying(action, timeout, interval, clock, sleep, what):
 def dispatch(repository, reference, commit, token, pr='', tier='core',
              opener=urllib.request.urlopen, timeout=120, interval=10,
              clock=time.monotonic, sleep=time.sleep):
-    """Ask GitHub to run the acceptance workflow against this commit."""
+    """Ask GitHub to run the acceptance workflow against this commit.
+
+    Repeating the call after a repeatable failure is only safe because it sends
+    the payload built here unchanged: the workflow keys its concurrency group on
+    the pull request or the commit, so a second dispatch supersedes the run the
+    first attempt may already have started. A repeat that changed either input
+    would land in another group and leave two matrices nobody supersedes.
+    """
     inputs = {'commit': commit, 'tier': tier}
     if pr:
         inputs['pr'] = str(pr)
