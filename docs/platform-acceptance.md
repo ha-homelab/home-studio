@@ -24,6 +24,11 @@ Testing builds, the phone and tablet profiles, Waterfox 6.7.5, the Intel macOS
 comparisons and the masked-renderer row. It runs every night on the default
 branch (`17 3 * * *`) and on a manual dispatch with `tier: full`.
 
+`acceptance-heartbeat.yml` reads the schedule runs that workflow recorded every
+day and fails when none has started for more than two days. A scheduler that
+stops starting the nightly run therefore turns the heartbeat red instead of
+leaving the full tier silently absent.
+
 Every row of the tier a run validates is required: there is no report-only
 browser or allowed failure. A download failure, missing WebGL, browser crash,
 timeout, or failed assertion fails the gate. `fail-fast: false` lets the
