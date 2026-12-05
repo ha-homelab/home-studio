@@ -9,6 +9,11 @@ validated was fine. The gate starts the matrix as a separate run for the exact
 commit instead and hands its id to `acceptance-capacity.py`, which waits for the
 run's recorded lane results and judges them. This script only starts that run and
 finds it, so the wait belongs to the verdict that can also end it early.
+
+A gateway, throttle or dropped-connection answer to either call says nothing
+about the commit, so it is retried within a bounded budget rather than failing
+the gate on the first one. A refused dispatch or an unreadable response is not
+retried: another attempt cannot fix it.
 """
 from __future__ import annotations
 
@@ -27,6 +32,9 @@ WORKFLOW = 'platform-acceptance.yml'
 # to its core dispatch, or the other way around.
 TITLE = 'Cross-platform acceptance{scope} for {commit}'
 TIERS = ('core', 'full')
+# The API answers these while it is briefly unavailable or throttling, so the
+# same call can succeed and none of them means the dispatch was refused.
+REPEATABLE_HTTP_STATUS = {408, 429, 500, 502, 503, 504}
 
 
 def run_title(commit, tier='core'):
@@ -47,13 +55,43 @@ def request(url, token, payload=None, opener=urllib.request.urlopen):
     return json.loads(content) if content else {}
 
 
-def dispatch(repository, reference, commit, token, pr='', tier='core', opener=urllib.request.urlopen):
+def repeatable(error):
+    """Report whether another attempt at the same API call can succeed."""
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code in REPEATABLE_HTTP_STATUS
+    return isinstance(error, (urllib.error.URLError, TimeoutError, ConnectionError))
+
+
+def retrying(action, timeout, interval, clock, sleep, what):
+    """Call the API again after a repeatable failure, within one budget.
+
+    A definite refusal is raised at once, and so is the last failure once the
+    budget is spent, because neither a permission error nor an API that never
+    answered leaves this script anything it can start.
+    """
+    deadline = clock() + timeout
+    while True:
+        try:
+            return action()
+        except (urllib.error.URLError, OSError) as error:
+            if not repeatable(error) or clock() >= deadline:
+                raise
+            print(f'::warning::{what} failed ({error}); retrying')
+            sleep(interval)
+
+
+def dispatch(repository, reference, commit, token, pr='', tier='core',
+             opener=urllib.request.urlopen, timeout=120, interval=10,
+             clock=time.monotonic, sleep=time.sleep):
     """Ask GitHub to run the acceptance workflow against this commit."""
     inputs = {'commit': commit, 'tier': tier}
     if pr:
         inputs['pr'] = str(pr)
-    request(f'{API}/repos/{repository}/actions/workflows/{WORKFLOW}/dispatches', token,
-            {'ref': reference, 'inputs': inputs}, opener)
+    payload = {'ref': reference, 'inputs': inputs}
+    retrying(lambda: request(
+        f'{API}/repos/{repository}/actions/workflows/{WORKFLOW}/dispatches', token,
+        payload, opener), timeout, interval, clock, sleep,
+        f'Dispatching the acceptance run for {commit}')
 
 
 def recorded_runs(repository, token, opener=urllib.request.urlopen):
@@ -72,13 +110,26 @@ def find_run(repository, commit, token, since, timeout, interval=20,
     title = run_title(commit, tier)
     deadline = clock() + timeout
     while True:
-        started = [run for run in recorded_runs(repository, token, opener)
-                   if title in (run.get('name'), run.get('display_title'))
-                   and (run.get('created_at') or '') >= since]
-        if started:
-            return max(started, key=lambda item: item['created_at'])
+        try:
+            runs = recorded_runs(repository, token, opener)
+        except (urllib.error.URLError, OSError) as error:
+            if not repeatable(error):
+                raise
+            runs, problem = None, error
+        else:
+            problem = None
+            started = [run for run in runs
+                       if title in (run.get('name'), run.get('display_title'))
+                       and (run.get('created_at') or '') >= since]
+            if started:
+                return max(started, key=lambda item: item['created_at'])
         if clock() >= deadline:
+            if problem is not None:
+                raise problem
             raise TimeoutError(f'the acceptance run for {commit} never appeared within {timeout}s')
+        if problem is not None:
+            print(f'::warning::Reading the acceptance runs for {commit} failed '
+                  f'({problem}); retrying')
         sleep(interval)
 
 
@@ -94,6 +145,10 @@ def main(argv=None):
     parser.add_argument('--pr', default=os.environ.get('ACCEPTANCE_PR', ''),
                         help='Pull request the matrix belongs to, when it validates one')
     parser.add_argument('--interval', type=int, default=20)
+    parser.add_argument('--dispatch-timeout', type=int, default=120,
+                        help='Seconds to keep retrying a dispatch the API could not accept')
+    parser.add_argument('--retry-interval', type=int, default=10,
+                        help='Seconds between retries of a dispatch that did not succeed')
     parser.add_argument('--tier', choices=TIERS, default='core',
                         help='Reviewed coverage tier the dispatched run must validate')
     parser.add_argument('--output', default=os.environ.get('GITHUB_OUTPUT', ''))
@@ -105,7 +160,8 @@ def main(argv=None):
         return 1
     since = (datetime.now(timezone.utc) - timedelta(seconds=60)).isoformat().replace('+00:00', 'Z')
     try:
-        dispatch(args.repository, args.ref, args.commit, token, args.pr, args.tier)
+        dispatch(args.repository, args.ref, args.commit, token, args.pr, args.tier,
+                 timeout=args.dispatch_timeout, interval=args.retry_interval)
         run = find_run(args.repository, args.commit, token, since, args.timeout,
                        args.interval, tier=args.tier)
     except (urllib.error.URLError, ValueError, OSError, TimeoutError) as error:
