@@ -776,7 +776,10 @@ polling interval within the ten minutes it has to find the run. A warning keeps
 each retry in the job log. A refused dispatch (a read-only fork token or a
 validation error) and an unparseable response are not retried, and a budget that
 is spent still fails the gate with the last failure, so nothing passes
-unvalidated and no retry outlives the step.
+unvalidated and no retry outlives the step. Repeating a dispatch is safe only
+because it carries the unchanged payload into the same concurrency group, so the
+second run supersedes the first instead of starting another matrix, and
+`test-start-acceptance-run.py` pins that.
 
 The four acceptance lanes (`install`, `browser`, `native-browser`, `safari`)
 still declare `continue-on-error: true`, and a blocking `Acceptance verdict` job
