@@ -1,0 +1,26 @@
+name: Acceptance schedule heartbeat
+# A nightly run that never starts cannot fail, so nothing reports it. This check
+# fails when the newest recorded schedule run is more than two days old, which
+# is the only signal that the full tier has silently stopped starting.
+on:
+  workflow_dispatch: {}
+  schedule:
+    - cron: '43 5 * * *'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  heartbeat:
+    name: Require a scheduled acceptance run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Require a scheduled run within the last two days
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/check-acceptance-schedule.py --max-age-hours 48
