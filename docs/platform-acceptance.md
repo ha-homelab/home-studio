@@ -768,6 +768,16 @@ that run, and the required job has no dependency a lost runner can cancel. Pull
 requests from forks hold a read-only token, so the dispatch is refused and the
 gate fails closed with a message instead of passing unvalidated code.
 
+Both calls into the API are retried after a temporary failure, because a gateway,
+throttle or dropped-connection answer says nothing about the commit. A dispatch
+the API could not accept is retried every ten seconds within a two-minute budget,
+and the search for the dispatched run repeats an unreadable run list at its
+polling interval within the ten minutes it has to find the run. A warning keeps
+each retry in the job log. A refused dispatch (a read-only fork token or a
+validation error) and an unparseable response are not retried, and a budget that
+is spent still fails the gate with the last failure, so nothing passes
+unvalidated and no retry outlives the step.
+
 The four acceptance lanes (`install`, `browser`, `native-browser`, `safari`)
 still declare `continue-on-error: true`, and a blocking `Acceptance verdict` job
 inside the dispatched run decides that run's own status from its recorded jobs,
