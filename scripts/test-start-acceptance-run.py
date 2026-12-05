@@ -32,6 +32,25 @@ class Opener:
         return io.BytesIO(json.dumps(self.pages.pop(0)).encode())
 
 
+class Flaky:
+    """Raise the recorded failures in order, then serve the recorded responses."""
+
+    def __init__(self, outcomes):
+        self.outcomes = list(outcomes)
+        self.attempts = 0
+
+    def __call__(self, request, timeout):
+        self.attempts += 1
+        outcome = self.outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return io.BytesIO(json.dumps(outcome).encode())
+
+
+def api_error(status=502):
+    return urllib.error.HTTPError('https://api.github.com', status, 'Bad Gateway', {}, None)
+
+
 def run(title=None, status='completed', created=CREATED, identifier=7):
     title = title or starter.run_title(COMMIT)
     return {'id': identifier, 'name': title, 'display_title': title, 'status': status,
@@ -156,6 +175,47 @@ class DispatchTests(unittest.TestCase):
                                            '--ref', 'feature']), 1)
         self.assertIn('Cannot start or read the acceptance run', output.getvalue())
         self.assertIn('dispatch refused', output.getvalue())
+
+
+class RetryTests(unittest.TestCase):
+    def dispatch(self, opener, timeout=60, clock=(0, 1)):
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            starter.dispatch('owner/repo', 'feature', COMMIT, 'token', opener=opener,
+                             timeout=timeout, interval=0, clock=iter(clock).__next__,
+                             sleep=lambda _: None)
+        return output.getvalue()
+
+    def test_a_dispatch_the_api_could_not_accept_is_tried_again(self):
+        opener = Flaky([api_error(), {}])
+        output = self.dispatch(opener)
+        self.assertEqual(opener.attempts, 2)
+        self.assertIn('::warning::Dispatching the acceptance run', output)
+        self.assertIn('502', output)
+
+    def test_a_dispatch_that_keeps_failing_ends_the_gate_after_its_budget(self):
+        opener = Flaky([api_error(), api_error(), api_error()])
+        with self.assertRaises(urllib.error.HTTPError):
+            self.dispatch(opener, timeout=60, clock=(0, 10, 70))
+        self.assertEqual(opener.attempts, 2)
+
+    def test_a_refused_dispatch_is_not_retried(self):
+        opener = Flaky([api_error(403), {}])
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.dispatch(opener)
+        self.assertEqual(opener.attempts, 1)
+        self.assertEqual(caught.exception.code, 403)
+
+    def test_the_wait_reads_the_runs_again_after_a_gateway_error(self):
+        opener = Flaky([api_error(503), {'workflow_runs': [run()]}])
+        outcome = wait(opener, clock=iter([0, 1, 2]).__next__)
+        self.assertEqual(outcome['id'], 7)
+        self.assertEqual(opener.attempts, 2)
+
+    def test_the_wait_ends_when_the_api_never_answered_within_its_budget(self):
+        opener = Flaky([api_error(), api_error()])
+        with self.assertRaises(urllib.error.HTTPError):
+            wait(opener, timeout=60, clock=iter([0, 70]).__next__)
+        self.assertEqual(opener.attempts, 1)
 
 
 if __name__ == '__main__':
