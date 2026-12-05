@@ -1,17 +1,26 @@
 #!/usr/bin/env python3
-"""Fail when the nightly acceptance matrix has not started for two days.
+"""Keep the nightly acceptance matrix starting, and start it when it does not.
 
 A scheduled workflow that never starts cannot report a failure: there is no run
 to be red, so the complete full tier can be silently absent while every pull
-request gate stays green. This heartbeat reads the runs `platform-acceptance.yml`
-recorded with the `schedule` event and fails when the newest one is older than
-two days, or when none has ever been recorded. It judges the run's creation time,
-not its conclusion: a scheduled run that started and failed is still a recorded
-attempt, and `acceptance-capacity.py` already judges that run's result.
+request gate stays green. The scheduler also starts runs late: the recorded
+nightly run started 8 hours 47 minutes after its slot. This check therefore
+judges the slot, not a bare age: after a 12-hour allowance for that delay, the
+newest `schedule` run must belong to the newest slot whose start is already due.
+
+The command has two modes. `--dispatch-missing`, used by the morning heartbeat,
+starts the full tier on the default branch when the due slot has no scheduled
+run, and fails only when that dispatch is refused. Without it, used by the
+afternoon heartbeat, a missing run for the due slot fails the check. Both modes
+judge the run's creation time, not its conclusion: a scheduled run that started
+and failed is still a recorded attempt, and `acceptance-capacity.py` already
+judges that run's result.
 
 A temporary API answer is not evidence that the nightly is missing, so the read
 is retried within a bounded budget; only a definite answer, or a budget spent
-without one, fails the check.
+without one, fails the check. The dispatch itself is never retried: a retry
+after an ambiguous answer could start a second full matrix, which no concurrency
+group would supersede.
 """
 from __future__ import annotations
 
@@ -22,14 +31,33 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 API = 'https://api.github.com'
 WORKFLOW = 'platform-acceptance.yml'
-DEFAULT_MAX_AGE_HOURS = 48
+# The nightly schedule in that workflow, and the delay allowance this check
+# grants it. The observed scheduled run started 8h47m late; the allowance keeps
+# a late run from being reported as a missing one.
+DEFAULT_SLOT = '03:17'
+DEFAULT_GRACE_HOURS = 12
+TIER = 'full'
 # The API answers these while it is briefly unavailable or throttling, so the
 # same read can succeed and none of them is evidence about the nightly.
 REPEATABLE_HTTP_STATUS = {408, 429, 500, 502, 503, 504}
+
+
+def slot_time(day, slot=DEFAULT_SLOT):
+    """The UTC time of one daily slot on the given day."""
+    hour, minute = (int(part) for part in slot.split(':'))
+    return day.replace(hour=hour, minute=minute, second=0, microsecond=0)
+
+
+def due_slot(now, slot=DEFAULT_SLOT, grace_hours=DEFAULT_GRACE_HOURS):
+    """The newest nightly slot whose delayed start would already be recorded."""
+    due = slot_time(now, slot)
+    if due + timedelta(hours=grace_hours) > now:
+        due -= timedelta(days=1)
+    return due
 
 
 def created_time(run):
@@ -46,19 +74,23 @@ def newest(runs):
     return max(scheduled, key=created_time) if scheduled else None
 
 
-def check(runs, now, max_age_hours=DEFAULT_MAX_AGE_HOURS):
-    """Report whether a scheduled run is recent enough, and say why."""
+def check(runs, now, slot=DEFAULT_SLOT, grace_hours=DEFAULT_GRACE_HOURS):
+    """Report whether the newest due slot has a scheduled run, and say why."""
+    due = due_slot(now, slot, grace_hours)
     latest = newest(runs)
     if latest is None:
-        return False, ('::error::No scheduled run of platform-acceptance.yml has ever been '
-                       'recorded, so the nightly full tier is not starting')
-    age = (now - created_time(latest)).total_seconds() / 3600
-    if age > max_age_hours:
-        return False, (f'::error::The last scheduled acceptance run started {age:.1f} hours '
-                       f'ago ({latest.get("html_url")}), beyond the {max_age_hours}-hour '
-                       'budget, so the nightly full tier is not starting')
+        return False, (f'::error::No scheduled run of platform-acceptance.yml has been '
+                       f'recorded since the {due.isoformat()} slot, so the nightly full '
+                       'tier is not starting')
+    created = created_time(latest)
+    age = (now - created).total_seconds() / 3600
+    if created < due:
+        return False, (f'::error::The {due.isoformat()} slot has no scheduled acceptance '
+                       f'run: the newest one started {age:.1f} hours ago '
+                       f'({latest.get("html_url")}). This check allows the scheduler to '
+                       f'start a slot {grace_hours} hours late, and it has not')
     return True, (f'Scheduled acceptance run {latest.get("id")} started {age:.1f} hours '
-                  f'ago: {latest.get("html_url")}')
+                  f'ago for the {due.isoformat()} slot: {latest.get("html_url")}')
 
 
 def repeatable(error):
@@ -95,25 +127,73 @@ def read_runs(repository, token, opener=urllib.request.urlopen, timeout=120, int
             sleep(interval)
 
 
+def dispatch(repository, token, commit, ref='main', tier=TIER,
+             opener=urllib.request.urlopen):
+    """Start the full tier for one commit, and never retry that call.
+
+    A failed dispatch may still have started the run, and a repeated call would
+    start a second matrix under its own commit-keyed concurrency group, where
+    nothing supersedes the first. The caller reports an ambiguous answer as a
+    failure instead of risking a duplicate full tier.
+    """
+    payload = {'ref': ref, 'inputs': {'commit': commit, 'tier': tier}}
+    message = urllib.request.Request(
+        f'{API}/repos/{repository}/actions/workflows/{WORKFLOW}/dispatches',
+        data=json.dumps(payload).encode('utf-8'),
+        headers={'Accept': 'application/vnd.github+json',
+                 'Authorization': 'Bearer ' + token,
+                 'X-GitHub-Api-Version': '2022-11-28'})
+    with opener(message, timeout=30) as response:
+        response.read()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--repository', default=os.environ.get('GITHUB_REPOSITORY', ''))
-    parser.add_argument('--max-age-hours', type=int, default=DEFAULT_MAX_AGE_HOURS,
-                        help='Hours a scheduled run may be absent before this check fails')
+    parser.add_argument('--slot', default=DEFAULT_SLOT,
+                        help='UTC time of the nightly acceptance slot')
+    parser.add_argument('--grace-hours', type=int, default=DEFAULT_GRACE_HOURS,
+                        help='Hours the scheduler may start a slot late')
+    parser.add_argument('--dispatch-missing', action='store_true',
+                        help='Start the full tier for --commit when the due slot has no run')
+    parser.add_argument('--commit', default=os.environ.get('GITHUB_SHA', ''),
+                        help='Commit the catch-up run must test (defaults to GITHUB_SHA)')
+    parser.add_argument('--ref', default='main',
+                        help='Existing branch the catch-up workflow is dispatched from')
     args = parser.parse_args(argv)
     token = os.environ.get('GITHUB_TOKEN', '')
     if not args.repository or not token:
         print('::error::GITHUB_REPOSITORY and GITHUB_TOKEN are required to check the '
               'scheduled acceptance runs')
         return 1
+    if args.dispatch_missing and not args.commit:
+        print('::error::A commit is required to start the missed acceptance run')
+        return 1
     try:
         runs = read_runs(args.repository, token)
-        recent, message = check(runs, datetime.now(timezone.utc), args.max_age_hours)
     except (urllib.error.URLError, ValueError, OSError) as error:
         print(f'::error::Cannot read the scheduled acceptance runs: {error}')
         return 1
-    print(message)
-    return 0 if recent else 1
+    try:
+        recent, message = check(runs, datetime.now(timezone.utc), args.slot,
+                                args.grace_hours)
+    except ValueError as error:
+        print(f'::error::Cannot evaluate the scheduled acceptance runs: {error}')
+        return 1
+    if recent:
+        print(message)
+        return 0
+    if not args.dispatch_missing:
+        print(message)
+        return 1
+    print(message.replace('::error::', '::warning::', 1))
+    try:
+        dispatch(args.repository, token, args.commit, args.ref)
+    except (urllib.error.URLError, ValueError, OSError) as error:
+        print(f'::error::Cannot start the missed acceptance run for {args.commit}: {error}')
+        return 1
+    print(f'::warning::Started the full acceptance tier for {args.commit} on {args.ref}')
+    return 0
 
 
 if __name__ == '__main__':
