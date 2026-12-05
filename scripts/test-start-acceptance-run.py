@@ -38,9 +38,11 @@ class Flaky:
     def __init__(self, outcomes):
         self.outcomes = list(outcomes)
         self.attempts = 0
+        self.sent = []
 
     def __call__(self, request, timeout):
         self.attempts += 1
+        self.sent.append((request.get_method(), request.full_url, request.data))
         outcome = self.outcomes.pop(0)
         if isinstance(outcome, Exception):
             raise outcome
@@ -178,9 +180,9 @@ class DispatchTests(unittest.TestCase):
 
 
 class RetryTests(unittest.TestCase):
-    def dispatch(self, opener, timeout=60, clock=(0, 1)):
+    def dispatch(self, opener, timeout=60, clock=(0, 1), pr=''):
         with contextlib.redirect_stdout(io.StringIO()) as output:
-            starter.dispatch('owner/repo', 'feature', COMMIT, 'token', opener=opener,
+            starter.dispatch('owner/repo', 'feature', COMMIT, 'token', pr, opener=opener,
                              timeout=timeout, interval=0, clock=iter(clock).__next__,
                              sleep=lambda _: None)
         return output.getvalue()
@@ -191,6 +193,17 @@ class RetryTests(unittest.TestCase):
         self.assertEqual(opener.attempts, 2)
         self.assertIn('::warning::Dispatching the acceptance run', output)
         self.assertIn('502', output)
+
+    def test_a_repeated_dispatch_sends_the_same_request(self):
+        # The workflow's concurrency group is keyed on the pull request or the
+        # commit, so only an unchanged repeat supersedes the run the first
+        # attempt may have started instead of starting a second matrix.
+        opener = Flaky([api_error(), {}])
+        self.dispatch(opener, pr='181')
+        self.assertEqual(opener.attempts, 2)
+        self.assertEqual(len(set(opener.sent)), 1)
+        body = json.loads(opener.sent[0][2])
+        self.assertEqual(body['inputs'], {'commit': COMMIT, 'pr': '181', 'tier': 'core'})
 
     def test_a_dispatch_that_keeps_failing_ends_the_gate_after_its_budget(self):
         opener = Flaky([api_error(), api_error(), api_error()])
