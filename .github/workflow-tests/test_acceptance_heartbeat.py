@@ -1,10 +1,13 @@
-"""Require the nightly acceptance matrix to keep starting, not only to pass.
+"""Keep the nightly acceptance matrix starting, and start it when it does not.
 
 `platform-acceptance.yml` validates the full tier on a schedule. A scheduler gap
 skips that run entirely, and a run that never starts cannot fail, so the missing
-nightly would otherwise stay invisible. `acceptance-heartbeat.yml` fails when no
-scheduled run has started for more than two days, and these tests pin both that
-policy and the read that enforces it.
+nightly would otherwise stay invisible. The scheduler also starts runs late:
+the recorded nightly run started 8h47m after its slot. `acceptance-heartbeat.yml`
+therefore judges the newest due slot with a 12-hour delay allowance: the morning
+pass starts the full tier when the previous slot has no run, and the afternoon
+pass fails when today's slot still has none. These tests pin that policy, the
+two commands, and the read and dispatch behavior behind them.
 """
 
 import contextlib
@@ -33,27 +36,36 @@ spec = importlib.util.spec_from_file_location(
 checker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(checker)
 
-NOW = datetime(2026, 12, 5, 6, 0, tzinfo=timezone.utc)
+MORNING = datetime(2026, 12, 5, 6, 0, tzinfo=timezone.utc)
+AFTERNOON = datetime(2026, 12, 5, 16, 0, tzinfo=timezone.utc)
+YESTERDAY_SLOT = datetime(2026, 12, 4, 3, 17, tzinfo=timezone.utc)
+TODAY_SLOT = datetime(2026, 12, 5, 3, 17, tzinfo=timezone.utc)
 
 
 class Frozen(datetime):
-    """Give the command one fixed clock so its exit status cannot drift."""
+    """Give one command a fixed clock so its exit status cannot drift."""
+
+    moment = MORNING
 
     @classmethod
     def now(cls, tz=None):
-        return NOW
+        return cls.moment if tz else cls.moment.replace(tzinfo=None)
+
+
+def frozen(moment):
+    return type('FrozenAt', (Frozen,), {'moment': moment})
 
 
 def workflow(name):
     return yaml.load((WORKFLOWS / name).read_text(encoding='utf-8'), Loader=yaml.BaseLoader)
 
 
-def stamp(hours_ago):
-    return (NOW - timedelta(hours=hours_ago)).isoformat().replace('+00:00', 'Z')
+def stamp(now, hours_ago):
+    return (now - timedelta(hours=hours_ago)).isoformat().replace('+00:00', 'Z')
 
 
-def recorded(hours_ago, identifier=1, event='schedule'):
-    return {'id': identifier, 'event': event, 'created_at': stamp(hours_ago),
+def recorded(now, hours_ago, identifier=1, event='schedule'):
+    return {'id': identifier, 'event': event, 'created_at': stamp(now, hours_ago),
             'html_url': f'https://github.com/o/r/actions/runs/{identifier}'}
 
 
@@ -88,39 +100,76 @@ class Flaky:
         return io.BytesIO(json.dumps(outcome).encode())
 
 
+class Recorder:
+    """Capture a dispatch request and answer it, or raise the recorded failure."""
+
+    def __init__(self, outcome=None):
+        self.requests = []
+        self.outcome = outcome
+
+    def __call__(self, request, timeout):
+        self.requests.append(request)
+        if isinstance(self.outcome, Exception):
+            raise self.outcome
+        return io.BytesIO(b'')
+
+
 class HeartbeatWorkflowTests(unittest.TestCase):
     def document(self):
         return workflow(HEARTBEAT)
 
-    def test_the_heartbeat_runs_daily_and_on_dispatch(self):
+    def test_the_heartbeat_checks_two_daily_slots_and_dispatch(self):
         document = self.document()
         self.assertEqual(set(document['on']), {'schedule', 'workflow_dispatch'})
-        self.assertEqual(document['on']['schedule'], [{'cron': '43 5 * * *'}])
+        self.assertEqual(document['on']['schedule'],
+                         [{'cron': '43 5 * * *'}, {'cron': '0 16 * * *'}])
         self.assertEqual(document['on']['workflow_dispatch'], {})
 
     def test_the_heartbeat_can_only_read_actions_and_contents(self):
         self.assertEqual(self.document()['permissions'],
                          {'contents': 'read', 'actions': 'read'})
 
-    def test_the_check_cannot_be_skipped_or_softened(self):
-        document = self.document()
-        self.assertEqual(set(document['jobs']), {'heartbeat'})
-        job = document['jobs']['heartbeat']
-        self.assertEqual(job['runs-on'], 'ubuntu-24.04')
-        self.assertEqual(job['timeout-minutes'], '5')
-        for key in ('if', 'continue-on-error', 'strategy'):
-            self.assertNotIn(key, job)
-        steps = job['steps']
-        self.assertEqual(len(steps), 2)
-        checkout, check = steps
-        self.assertRegex(checkout['uses'], CHECKOUT)
-        self.assertEqual(checkout['with'], {'persist-credentials': 'false'})
-        self.assertEqual(check['env'], {'GITHUB_TOKEN': '${{ github.token }}'})
-        self.assertEqual(check['run'],
-                         'python3 scripts/check-acceptance-schedule.py --max-age-hours 48')
-        for step in steps:
-            for key in ('if', 'continue-on-error'):
-                self.assertNotIn(key, step)
+    def test_only_the_catch_up_job_may_write_actions(self):
+        jobs = self.document()['jobs']
+        self.assertEqual(jobs['catch-up']['permissions'],
+                         {'contents': 'read', 'actions': 'write'})
+        self.assertNotIn('permissions', jobs['daily'])
+
+    def test_each_slot_runs_its_own_job(self):
+        jobs = self.document()['jobs']
+        self.assertEqual(set(jobs), {'catch-up', 'daily'})
+        self.assertEqual(jobs['catch-up']['if'],
+                         "github.event_name == 'workflow_dispatch' || "
+                         "github.event.schedule == '43 5 * * *'")
+        self.assertEqual(jobs['daily']['if'],
+                         "github.event_name == 'workflow_dispatch' || "
+                         "github.event.schedule == '0 16 * * *'")
+        for name in ('catch-up', 'daily'):
+            job = jobs[name]
+            self.assertEqual(job['runs-on'], 'ubuntu-24.04')
+            self.assertEqual(job['timeout-minutes'], '5')
+            for key in ('continue-on-error', 'strategy', 'needs'):
+                self.assertNotIn(key, job)
+
+    def test_the_checks_cannot_be_skipped_or_softened(self):
+        jobs = self.document()['jobs']
+        expected = {
+            'catch-up': ('python3 scripts/check-acceptance-schedule.py '
+                         '--dispatch-missing --slot 03:17 --grace-hours 12'),
+            'daily': ('python3 scripts/check-acceptance-schedule.py '
+                      '--slot 03:17 --grace-hours 12'),
+        }
+        for name, command in expected.items():
+            steps = jobs[name]['steps']
+            self.assertEqual(len(steps), 2, name)
+            checkout, check = steps
+            self.assertRegex(checkout['uses'], CHECKOUT)
+            self.assertEqual(checkout['with'], {'persist-credentials': 'false'})
+            self.assertEqual(check['env'], {'GITHUB_TOKEN': '${{ github.token }}'})
+            self.assertEqual(check['run'], command)
+            for step in steps:
+                for key in ('if', 'continue-on-error'):
+                    self.assertNotIn(key, step, name)
 
     def test_the_heartbeat_reuses_the_acceptance_checkout_pin(self):
         def digests(document):
@@ -132,51 +181,87 @@ class HeartbeatWorkflowTests(unittest.TestCase):
         self.assertEqual(heartbeat, digests(workflow(ACCEPTANCE)))
         self.assertEqual(len(heartbeat), 1)
 
-    def test_the_workflow_and_the_script_agree_on_two_days(self):
+    def test_the_workflow_and_the_script_agree_on_the_slot_and_delay(self):
         self.assertTrue((WORKFLOWS / checker.WORKFLOW).exists(), checker.WORKFLOW)
         self.assertEqual(checker.WORKFLOW, ACCEPTANCE)
-        run = self.document()['jobs']['heartbeat']['steps'][1]['run']
-        self.assertEqual(int(re.search(r'--max-age-hours (\d+)', run).group(1)),
-                         checker.DEFAULT_MAX_AGE_HOURS)
-        self.assertEqual(checker.DEFAULT_MAX_AGE_HOURS, 2 * 24)
+        cron = workflow(ACCEPTANCE)['on']['schedule'][0]['cron']
+        minute, hour = cron.split()[:2]
+        slot = f'{int(hour):02d}:{int(minute):02d}'
+        self.assertEqual(checker.DEFAULT_SLOT, slot)
+        self.assertEqual(checker.DEFAULT_SLOT, '03:17')
+        self.assertEqual(checker.DEFAULT_GRACE_HOURS, 12)
+        for job in self.document()['jobs'].values():
+            run = job['steps'][1]['run']
+            self.assertIn(f'--slot {slot}', run)
+            self.assertIn(f'--grace-hours {checker.DEFAULT_GRACE_HOURS}', run)
 
 
-class AcceptanceScheduleTests(unittest.TestCase):
-    def test_a_recent_scheduled_run_passes(self):
-        recent, message = checker.check([recorded(26.7)], NOW)
+class AcceptanceSlotTests(unittest.TestCase):
+    def test_the_morning_check_judges_yesterdays_slot(self):
+        self.assertEqual(checker.due_slot(MORNING), YESTERDAY_SLOT)
+
+    def test_todays_slot_is_not_due_inside_the_delay_allowance(self):
+        self.assertEqual(checker.due_slot(datetime(2026, 12, 5, 14, 0, tzinfo=timezone.utc)),
+                         YESTERDAY_SLOT)
+
+    def test_todays_slot_is_due_once_the_allowance_is_spent(self):
+        self.assertEqual(checker.due_slot(datetime(2026, 12, 5, 15, 17, tzinfo=timezone.utc)),
+                         TODAY_SLOT)
+
+    def test_the_afternoon_check_judges_todays_slot(self):
+        self.assertEqual(checker.due_slot(AFTERNOON), TODAY_SLOT)
+
+    def test_an_on_time_run_passes(self):
+        recent, message = checker.check([recorded(MORNING, 17.9)], MORNING)
         self.assertTrue(recent)
-        self.assertIn('Scheduled acceptance run 1 started 26.7 hours ago', message)
+        self.assertIn('Scheduled acceptance run 1 started 17.9 hours ago', message)
+        self.assertIn(YESTERDAY_SLOT.isoformat(), message)
 
-    def test_exactly_two_days_is_not_yet_stale(self):
-        recent, _ = checker.check([recorded(48)], NOW)
+    def test_a_late_run_still_counts_for_its_slot(self):
+        recent, _ = checker.check([recorded(MORNING, 8.7)], MORNING)
         self.assertTrue(recent)
 
-    def test_a_scheduled_run_older_than_two_days_fails(self):
-        recent, message = checker.check([recorded(49)], NOW)
+    def test_a_run_before_the_due_slot_fails(self):
+        recent, message = checker.check([recorded(MORNING, 26.8)], MORNING)
         self.assertFalse(recent)
         self.assertTrue(message.startswith('::error::'), message)
-        self.assertIn('49.0 hours ago', message)
-        self.assertIn('48-hour budget', message)
+        self.assertIn(YESTERDAY_SLOT.isoformat(), message)
+        self.assertIn('26.8 hours ago', message)
+        self.assertIn('12 hours late', message)
+
+    def test_the_afternoon_check_fails_when_todays_slot_has_no_run(self):
+        recent, message = checker.check([recorded(AFTERNOON, 27.9)], AFTERNOON)
+        self.assertFalse(recent)
+        self.assertIn(TODAY_SLOT.isoformat(), message)
+
+    def test_the_afternoon_check_passes_when_todays_slot_started_late(self):
+        recent, _ = checker.check([recorded(AFTERNOON, 3.9)], AFTERNOON)
+        self.assertTrue(recent)
 
     def test_no_scheduled_run_at_all_fails(self):
-        recent, message = checker.check([], NOW)
+        recent, message = checker.check([], MORNING)
         self.assertFalse(recent)
         self.assertIn('No scheduled run of platform-acceptance.yml', message)
 
     def test_runs_of_other_events_do_not_count(self):
-        recent, message = checker.check([recorded(1, event='workflow_dispatch')], NOW)
+        recent, message = checker.check([recorded(MORNING, 1, event='workflow_dispatch')],
+                                        MORNING)
         self.assertFalse(recent)
         self.assertIn('No scheduled run', message)
 
     def test_the_newest_scheduled_run_decides(self):
-        runs = [recorded(70, identifier=1), recorded(30, identifier=2),
-                recorded(60, identifier=3)]
-        recent, message = checker.check(runs, NOW)
+        runs = [recorded(MORNING, 70, identifier=1), recorded(MORNING, 8, identifier=2),
+                recorded(MORNING, 60, identifier=3)]
+        recent, message = checker.check(runs, MORNING)
         self.assertTrue(recent)
         self.assertIn('run 2', message)
 
+    def test_an_invalid_slot_is_reported(self):
+        with self.assertRaises(ValueError):
+            checker.due_slot(MORNING, 'not-a-time')
+
     def test_the_read_asks_only_for_scheduled_runs(self):
-        opener = Opener([{'workflow_runs': [recorded(1)]}])
+        opener = Opener([{'workflow_runs': [recorded(MORNING, 1)]}])
         runs = checker.scheduled_runs('owner/repo', 'token', opener)
         self.assertEqual(opener.requests,
                          ['https://api.github.com/repos/owner/repo/actions/workflows/'
@@ -184,31 +269,54 @@ class AcceptanceScheduleTests(unittest.TestCase):
         self.assertEqual(len(runs), 1)
 
     def test_a_temporary_read_failure_is_retried(self):
-        opener = Flaky([api_error(503), {'workflow_runs': [recorded(1)]}])
+        opener = Flaky([api_error(503), {'workflow_runs': [recorded(MORNING, 1)]}])
         runs = checker.read_runs('owner/repo', 'token', opener, timeout=120, interval=0,
                                  clock=iter([0, 1]).__next__, sleep=lambda _: None)
         self.assertEqual(len(runs), 1)
         self.assertEqual(opener.attempts, 2)
 
     def test_a_refused_read_is_not_retried(self):
-        opener = Flaky([api_error(403), {'workflow_runs': [recorded(1)]}])
+        opener = Flaky([api_error(403), {'workflow_runs': [recorded(MORNING, 1)]}])
         with self.assertRaises(urllib.error.HTTPError):
             checker.read_runs('owner/repo', 'token', opener, timeout=120, interval=0,
                               clock=iter([0, 1]).__next__, sleep=lambda _: None)
         self.assertEqual(opener.attempts, 1)
 
 
+class DispatchTests(unittest.TestCase):
+    def test_the_catch_up_starts_the_full_tier_for_the_commit(self):
+        recorder = Recorder()
+        checker.dispatch('owner/repo', 'token', 'abc123', 'main', opener=recorder)
+        self.assertEqual(len(recorder.requests), 1)
+        request = recorder.requests[0]
+        self.assertEqual(request.get_method(), 'POST')
+        self.assertEqual(request.full_url,
+                         'https://api.github.com/repos/owner/repo/actions/workflows/'
+                         'platform-acceptance.yml/dispatches')
+        self.assertEqual(json.loads(request.data),
+                         {'ref': 'main', 'inputs': {'commit': 'abc123', 'tier': 'full'}})
+
+    def test_a_dispatch_failure_is_not_retried(self):
+        recorder = Recorder(api_error(403))
+        with self.assertRaises(urllib.error.HTTPError):
+            checker.dispatch('owner/repo', 'token', 'abc123', opener=recorder)
+        self.assertEqual(len(recorder.requests), 1)
+
+
 class CommandTests(unittest.TestCase):
-    def run_main(self, runs=None, error=None):
+    def run_main(self, runs=None, error=None, argv=None, moment=MORNING,
+                 dispatch=None):
         output = io.StringIO()
-        with unittest.mock.patch.dict(os.environ, {'GITHUB_TOKEN': 'token'}), \
-                unittest.mock.patch.object(checker, 'datetime', Frozen), \
-                unittest.mock.patch.object(checker, 'scheduled_runs',
-                                           return_value=runs or [],
-                                           side_effect=error), \
+        dispatcher = dispatch if dispatch is not None else unittest.mock.MagicMock()
+        with unittest.mock.patch.dict(os.environ, {'GITHUB_TOKEN': 'token',
+                                                   'GITHUB_SHA': 'deadbeef'}), \
+                unittest.mock.patch.object(checker, 'datetime', frozen(moment)), \
+                unittest.mock.patch.object(checker, 'read_runs',
+                                           return_value=runs or [], side_effect=error), \
+                unittest.mock.patch.object(checker, 'dispatch', dispatcher), \
                 contextlib.redirect_stdout(output):
-            result = checker.main(['--repository', 'owner/repo'])
-        return result, output.getvalue()
+            result = checker.main(['--repository', 'owner/repo'] + (argv or []))
+        return result, output.getvalue(), dispatcher
 
     def test_the_command_fails_closed_without_identity(self):
         identity = {name: value for name, value in os.environ.items()
@@ -219,23 +327,68 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(checker.main([]), 1)
         self.assertIn('GITHUB_REPOSITORY and GITHUB_TOKEN are required', output.getvalue())
 
-    def test_the_command_passes_with_a_recorded_run(self):
-        result, output = self.run_main(runs=[recorded(1)])
+    def test_the_morning_check_passes_with_a_recorded_run(self):
+        result, output, dispatcher = self.run_main(runs=[recorded(MORNING, 1)],
+                                                   argv=['--dispatch-missing'])
         self.assertEqual(result, 0)
         self.assertIn('Scheduled acceptance run 1 started 1.0 hours ago', output)
+        dispatcher.assert_not_called()
 
-    def test_the_command_fails_when_the_nightly_stopped_starting(self):
-        result, output = self.run_main(runs=[recorded(49)])
+    def test_the_morning_check_starts_a_missed_nightly(self):
+        result, output, dispatcher = self.run_main(runs=[recorded(MORNING, 50)],
+                                                   argv=['--dispatch-missing'])
+        self.assertEqual(result, 0)
+        self.assertIn('::warning::', output)
+        self.assertIn('Started the full acceptance tier for deadbeef on main', output)
+        dispatcher.assert_called_once_with('owner/repo', 'token', 'deadbeef', 'main')
+
+    def test_a_refused_catch_up_fails_the_heartbeat(self):
+        dispatcher = unittest.mock.MagicMock(side_effect=api_error(403))
+        result, output, _ = self.run_main(runs=[recorded(MORNING, 50)],
+                                          argv=['--dispatch-missing'],
+                                          dispatch=dispatcher)
+        self.assertEqual(result, 1)
+        self.assertIn('Cannot start the missed acceptance run', output)
+
+    def test_the_afternoon_check_fails_when_todays_slot_has_no_run(self):
+        result, output, dispatcher = self.run_main(runs=[recorded(AFTERNOON, 27.9)],
+                                                   moment=AFTERNOON)
         self.assertEqual(result, 1)
         self.assertIn('::error::', output)
-        self.assertIn('the nightly full tier is not starting', output)
+        self.assertIn(TODAY_SLOT.isoformat(), output)
+        dispatcher.assert_not_called()
+
+    def test_the_afternoon_check_passes_with_todays_run(self):
+        result, output, _ = self.run_main(runs=[recorded(AFTERNOON, 3.9)],
+                                          moment=AFTERNOON)
+        self.assertEqual(result, 0)
+        self.assertIn(TODAY_SLOT.isoformat(), output)
+
+    def test_the_dispatch_mode_requires_a_commit(self):
+        env = {name: value for name, value in os.environ.items()
+               if name != 'GITHUB_SHA'}
+        env['GITHUB_TOKEN'] = 'token'
+        output = io.StringIO()
+        with unittest.mock.patch.dict(os.environ, env, clear=True), \
+                unittest.mock.patch.object(checker, 'datetime', frozen(MORNING)), \
+                unittest.mock.patch.object(checker, 'read_runs', return_value=[]), \
+                contextlib.redirect_stdout(output):
+            result = checker.main(['--repository', 'owner/repo', '--dispatch-missing'])
+        self.assertEqual(result, 1)
+        self.assertIn('A commit is required', output.getvalue())
 
     def test_a_read_that_never_answered_fails_closed(self):
-        result, output = self.run_main(error=urllib.error.HTTPError(
-            'https://api.github.com', 403, 'Forbidden', {}, None))
+        result, output, _ = self.run_main(error=api_error(403),
+                                          argv=['--dispatch-missing'])
         self.assertEqual(result, 1)
         self.assertIn('Cannot read the scheduled acceptance runs', output)
         self.assertIn('403', output)
+
+    def test_an_invalid_slot_fails_closed(self):
+        result, output, _ = self.run_main(runs=[recorded(MORNING, 1)],
+                                          argv=['--slot', 'midnight'])
+        self.assertEqual(result, 1)
+        self.assertIn('Cannot evaluate the scheduled acceptance runs', output)
 
 
 if __name__ == '__main__':
