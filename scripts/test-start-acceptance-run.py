@@ -195,15 +195,18 @@ class RetryTests(unittest.TestCase):
         self.assertIn('502', output)
 
     def test_a_repeated_dispatch_sends_the_same_request(self):
-        # The workflow's concurrency group is keyed on the pull request or the
-        # commit, so only an unchanged repeat supersedes the run the first
-        # attempt may have started instead of starting a second matrix.
-        opener = Flaky([api_error(), {}])
-        self.dispatch(opener, pr='181')
-        self.assertEqual(opener.attempts, 2)
-        self.assertEqual(len(set(opener.sent)), 1)
-        body = json.loads(opener.sent[0][2])
-        self.assertEqual(body['inputs'], {'commit': COMMIT, 'pr': '181', 'tier': 'core'})
+        # The workflow keys its concurrency group on the pull request or, when
+        # there is none, on the commit, so only an unchanged repeat supersedes
+        # the run the first attempt may have started instead of starting a
+        # second matrix under another key.
+        for pr, inputs in (('181', {'commit': COMMIT, 'pr': '181', 'tier': 'core'}),
+                           ('', {'commit': COMMIT, 'tier': 'core'})):
+            with self.subTest(group=pr and 'pull request' or 'commit'):
+                opener = Flaky([api_error(), {}])
+                self.dispatch(opener, pr=pr)
+                self.assertEqual(opener.attempts, 2)
+                self.assertEqual(len(set(opener.sent)), 1)
+                self.assertEqual(json.loads(opener.sent[0][2])['inputs'], inputs)
 
     def test_a_dispatch_that_keeps_failing_ends_the_gate_after_its_budget(self):
         opener = Flaky([api_error(), api_error(), api_error()])
