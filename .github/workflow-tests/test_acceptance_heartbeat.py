@@ -7,7 +7,8 @@ the recorded nightly run started 8h47m after its slot. `acceptance-heartbeat.yml
 therefore judges the newest due slot with a 12-hour delay allowance: the morning
 pass starts the full tier when the previous slot has no run, and the afternoon
 pass fails when today's slot still has none. These tests pin that policy, the
-two commands, and the read and dispatch behavior behind them.
+two commands, the reads and the dispatch behavior behind them, including the
+check that a slot whose full run already started gets no second matrix.
 """
 
 import contextlib
@@ -40,6 +41,8 @@ MORNING = datetime(2026, 12, 5, 6, 0, tzinfo=timezone.utc)
 AFTERNOON = datetime(2026, 12, 5, 16, 0, tzinfo=timezone.utc)
 YESTERDAY_SLOT = datetime(2026, 12, 4, 3, 17, tzinfo=timezone.utc)
 TODAY_SLOT = datetime(2026, 12, 5, 3, 17, tzinfo=timezone.utc)
+FULL_TITLE = 'Cross-platform acceptance (full) for abc123'
+CORE_TITLE = 'Cross-platform acceptance for abc123'
 
 
 class Frozen(datetime):
@@ -64,8 +67,9 @@ def stamp(now, hours_ago):
     return (now - timedelta(hours=hours_ago)).isoformat().replace('+00:00', 'Z')
 
 
-def recorded(now, hours_ago, identifier=1, event='schedule'):
+def recorded(now, hours_ago, identifier=1, event='schedule', title=FULL_TITLE):
     return {'id': identifier, 'event': event, 'created_at': stamp(now, hours_ago),
+            'name': 'Cross-platform acceptance', 'display_title': title,
             'html_url': f'https://github.com/o/r/actions/runs/{identifier}'}
 
 
@@ -195,6 +199,12 @@ class HeartbeatWorkflowTests(unittest.TestCase):
             self.assertIn(f'--slot {slot}', run)
             self.assertIn(f'--grace-hours {checker.DEFAULT_GRACE_HOURS}', run)
 
+    def test_the_run_name_marks_the_full_tier_the_catch_up_looks_for(self):
+        run_name = workflow(ACCEPTANCE)['run-name']
+        self.assertIn("inputs.tier || 'full'", run_name)
+        self.assertIn("' (full)'", run_name)
+        self.assertEqual(checker.FULL_MARK, '(full)')
+
 
 class AcceptanceSlotTests(unittest.TestCase):
     def test_the_morning_check_judges_yesterdays_slot(self):
@@ -283,6 +293,43 @@ class AcceptanceSlotTests(unittest.TestCase):
         self.assertEqual(opener.attempts, 1)
 
 
+class DuplicateDispatchTests(unittest.TestCase):
+    """A slot whose full run already started must not get another matrix."""
+
+    def test_a_previous_catch_up_covers_the_slot(self):
+        runs = [recorded(MORNING, 0.1, identifier=7, event='workflow_dispatch')]
+        self.assertEqual([run['id'] for run in checker.full_runs(runs, YESTERDAY_SLOT)], [7])
+
+    def test_a_manual_full_run_covers_the_slot(self):
+        runs = [recorded(MORNING, 3, identifier=8, event='workflow_dispatch')]
+        self.assertEqual([run['id'] for run in checker.full_runs(runs, YESTERDAY_SLOT)], [8])
+
+    def test_a_scheduled_run_covers_the_slot(self):
+        runs = [recorded(MORNING, 2, identifier=9)]
+        self.assertEqual([run['id'] for run in checker.full_runs(runs, YESTERDAY_SLOT)], [9])
+
+    def test_a_full_run_before_the_slot_does_not_cover_it(self):
+        runs = [recorded(MORNING, 27, identifier=10)]
+        self.assertEqual(checker.full_runs(runs, YESTERDAY_SLOT), [])
+
+    def test_a_core_run_does_not_cover_the_slot(self):
+        runs = [recorded(MORNING, 2, identifier=11, event='workflow_dispatch',
+                         title=CORE_TITLE)]
+        self.assertEqual(checker.full_runs(runs, YESTERDAY_SLOT), [])
+
+    def test_a_run_without_a_creation_time_fails_closed(self):
+        with self.assertRaises(ValueError):
+            checker.full_runs([{'id': 12, 'name': FULL_TITLE}], YESTERDAY_SLOT)
+
+    def test_the_protection_read_is_not_filtered_by_event(self):
+        opener = Opener([{'workflow_runs': []}])
+        checker.runs_since('owner/repo', 'token', YESTERDAY_SLOT, opener)
+        self.assertEqual(opener.requests,
+                         ['https://api.github.com/repos/owner/repo/actions/workflows/'
+                          'platform-acceptance.yml/runs'
+                          '?created=%3E%3D2026-12-04T03%3A17%3A00Z&per_page=100'])
+
+
 class DispatchTests(unittest.TestCase):
     def test_the_catch_up_starts_the_full_tier_for_the_commit(self):
         recorder = Recorder()
@@ -305,14 +352,16 @@ class DispatchTests(unittest.TestCase):
 
 class CommandTests(unittest.TestCase):
     def run_main(self, runs=None, error=None, argv=None, moment=MORNING,
-                 dispatch=None):
+                 dispatch=None, reads=None):
         output = io.StringIO()
         dispatcher = dispatch if dispatch is not None else unittest.mock.MagicMock()
+        reader = (unittest.mock.MagicMock(side_effect=reads) if reads is not None
+                  else unittest.mock.MagicMock(return_value=runs or [],
+                                               side_effect=error))
         with unittest.mock.patch.dict(os.environ, {'GITHUB_TOKEN': 'token',
                                                    'GITHUB_SHA': 'deadbeef'}), \
                 unittest.mock.patch.object(checker, 'datetime', frozen(moment)), \
-                unittest.mock.patch.object(checker, 'read_runs',
-                                           return_value=runs or [], side_effect=error), \
+                unittest.mock.patch.object(checker, 'read_runs', reader), \
                 unittest.mock.patch.object(checker, 'dispatch', dispatcher), \
                 contextlib.redirect_stdout(output):
             result = checker.main(['--repository', 'owner/repo'] + (argv or []))
@@ -383,6 +432,61 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(result, 1)
         self.assertIn('Cannot read the scheduled acceptance runs', output)
         self.assertIn('403', output)
+
+    def test_a_previous_catch_up_stops_a_second_dispatch(self):
+        result, output, dispatcher = self.run_main(
+            argv=['--dispatch-missing'],
+            reads=[[recorded(MORNING, 50)],
+                   [recorded(MORNING, 0.1, identifier=7, event='workflow_dispatch')]])
+        self.assertEqual(result, 0)
+        self.assertIn('already has a full acceptance run', output)
+        self.assertIn(YESTERDAY_SLOT.isoformat(), output)
+        dispatcher.assert_not_called()
+
+    def test_a_manual_core_run_still_allows_the_catch_up(self):
+        result, output, dispatcher = self.run_main(
+            argv=['--dispatch-missing'],
+            reads=[[recorded(MORNING, 50)],
+                   [recorded(MORNING, 2, event='workflow_dispatch', title=CORE_TITLE)]])
+        self.assertEqual(result, 0)
+        self.assertIn('Started the full acceptance tier for deadbeef on main', output)
+        dispatcher.assert_called_once_with('owner/repo', 'token', 'deadbeef', 'main')
+
+    def test_an_unreadable_full_run_read_fails_without_dispatching(self):
+        result, output, dispatcher = self.run_main(
+            argv=['--dispatch-missing'],
+            reads=[[recorded(MORNING, 50)], api_error(503)])
+        self.assertEqual(result, 1)
+        self.assertIn('Cannot read the acceptance runs started for the', output)
+        dispatcher.assert_not_called()
+
+    def test_the_protection_read_starts_at_the_due_slot(self):
+        reader = unittest.mock.MagicMock(
+            side_effect=[[recorded(MORNING, 50)], []])
+        dispatcher = unittest.mock.MagicMock()
+        output = io.StringIO()
+        with unittest.mock.patch.dict(os.environ, {'GITHUB_TOKEN': 'token',
+                                                   'GITHUB_SHA': 'deadbeef'}), \
+                unittest.mock.patch.object(checker, 'datetime', frozen(MORNING)), \
+                unittest.mock.patch.object(checker, 'read_runs', reader), \
+                unittest.mock.patch.object(checker, 'dispatch', dispatcher), \
+                contextlib.redirect_stdout(output):
+            self.assertEqual(checker.main(['--repository', 'owner/repo',
+                                           '--dispatch-missing']), 0)
+        self.assertEqual(reader.call_args_list[1].kwargs['fetch'].keywords['since'],
+                         YESTERDAY_SLOT)
+        dispatcher.assert_called_once()
+
+    def test_the_afternoon_check_reads_only_the_scheduled_runs(self):
+        reader = unittest.mock.MagicMock(return_value=[recorded(AFTERNOON, 3.9)])
+        output = io.StringIO()
+        with unittest.mock.patch.dict(os.environ, {'GITHUB_TOKEN': 'token',
+                                                   'GITHUB_SHA': 'deadbeef'}), \
+                unittest.mock.patch.object(checker, 'datetime', frozen(AFTERNOON)), \
+                unittest.mock.patch.object(checker, 'read_runs', reader), \
+                contextlib.redirect_stdout(output):
+            self.assertEqual(checker.main(['--repository', 'owner/repo']), 0)
+        self.assertEqual(reader.call_args, unittest.mock.call('owner/repo', 'token'))
 
     def test_an_invalid_slot_fails_closed(self):
         result, output, _ = self.run_main(runs=[recorded(MORNING, 1)],

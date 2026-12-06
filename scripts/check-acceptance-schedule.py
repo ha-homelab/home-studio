@@ -20,7 +20,11 @@ A temporary API answer is not evidence that the nightly is missing, so the read
 is retried within a bounded budget; only a definite answer, or a budget spent
 without one, fails the check. The dispatch itself is never retried: a retry
 after an ambiguous answer could start a second full matrix, which no concurrency
-group would supersede.
+group would supersede. A repeated heartbeat must not add that second matrix
+either, so the morning pass first reads every acceptance run created since the
+slot, whatever event started it, and starts nothing when one of them already
+validated the full tier: a previous catch-up or a manual `tier: full` run covers
+the slot just as a scheduled one does.
 """
 from __future__ import annotations
 
@@ -30,8 +34,10 @@ import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
+from functools import partial
 
 API = 'https://api.github.com'
 WORKFLOW = 'platform-acceptance.yml'
@@ -41,6 +47,10 @@ WORKFLOW = 'platform-acceptance.yml'
 DEFAULT_SLOT = '03:17'
 DEFAULT_GRACE_HOURS = 12
 TIER = 'full'
+# The workflow titles every full run, scheduled or dispatched, with this mark in
+# its `run-name`; the runs list exposes no dispatch inputs, so it is the only
+# record of the tier a recorded run validated.
+FULL_MARK = '(full)'
 # The API answers these while it is briefly unavailable or throttling, so the
 # same read can succeed and none of them is evidence about the nightly.
 REPEATABLE_HTTP_STATUS = {408, 429, 500, 502, 503, 504}
@@ -100,26 +110,61 @@ def repeatable(error):
     return isinstance(error, (urllib.error.URLError, TimeoutError, ConnectionError))
 
 
-def scheduled_runs(repository, token, opener=urllib.request.urlopen):
-    """Read the runs this workflow recorded for the `schedule` event."""
-    url = (f'{API}/repos/{repository}/actions/workflows/{WORKFLOW}/runs'
-           '?event=schedule&per_page=20')
+def get(url, token, opener=urllib.request.urlopen):
+    """Read one runs list, and return the runs it records."""
     message = urllib.request.Request(
         url, headers={'Accept': 'application/vnd.github+json',
                       'Authorization': 'Bearer ' + token,
                       'X-GitHub-Api-Version': '2022-11-28'})
     with opener(message, timeout=30) as response:
-        payload = json.load(response)
-    return payload.get('workflow_runs') or []
+        return json.load(response).get('workflow_runs') or []
+
+
+def scheduled_runs(repository, token, opener=urllib.request.urlopen):
+    """Read the runs this workflow recorded for the `schedule` event."""
+    return get(f'{API}/repos/{repository}/actions/workflows/{WORKFLOW}/runs'
+               '?event=schedule&per_page=20', token, opener)
+
+
+def titles(run):
+    """Every name the API reports for one run, joined for one title test."""
+    return ' '.join(str(run.get(key) or '') for key in ('name', 'display_title'))
+
+
+def full_runs(runs, since):
+    """Full-tier runs created at or after one instant, whatever started them.
+
+    The tier is read from the run's title because the list exposes no dispatch
+    inputs: every full run carries `FULL_MARK`, and a core gate run never does,
+    so a pull request run cannot stand in for the nightly inventory. A run
+    without a creation time cannot be placed in the slot, and its error fails
+    the check instead of letting a second matrix start.
+    """
+    return [run for run in runs
+            if FULL_MARK in titles(run) and created_time(run) >= since]
+
+
+def runs_since(repository, token, since, opener=urllib.request.urlopen):
+    """Read every run created since one instant, whatever event started it.
+
+    The `event` filter hides runs started with the workflow token, so a previous
+    catch-up is selected by creation time and title instead. The creation filter
+    keeps the read inside the slot even when a busy day has filled the page with
+    pull request runs.
+    """
+    created = urllib.parse.quote(since.isoformat().replace('+00:00', 'Z'), safe='')
+    return get(f'{API}/repos/{repository}/actions/workflows/{WORKFLOW}/runs'
+               f'?created=%3E%3D{created}&per_page=100', token, opener)
 
 
 def read_runs(repository, token, opener=urllib.request.urlopen, timeout=120, interval=10,
-              clock=time.monotonic, sleep=time.sleep):
-    """Read the scheduled runs, retrying only an answer another attempt can fix."""
+              clock=time.monotonic, sleep=time.sleep, fetch=scheduled_runs):
+    """Read the runs the caller selects, retrying only an answer another attempt
+    can fix."""
     deadline = clock() + timeout
     while True:
         try:
-            return scheduled_runs(repository, token, opener)
+            return fetch(repository, token, opener=opener)
         except (urllib.error.URLError, OSError) as error:
             if not repeatable(error) or clock() >= deadline:
                 raise
@@ -169,14 +214,19 @@ def main(argv=None):
     if args.dispatch_missing and not args.commit:
         print('::error::A commit is required to start the missed acceptance run')
         return 1
+    now = datetime.now(timezone.utc)
+    try:
+        due = due_slot(now, args.slot, args.grace_hours)
+    except ValueError as error:
+        print(f'::error::Cannot evaluate the scheduled acceptance runs: {error}')
+        return 1
     try:
         runs = read_runs(args.repository, token)
     except (urllib.error.URLError, ValueError, OSError) as error:
         print(f'::error::Cannot read the scheduled acceptance runs: {error}')
         return 1
     try:
-        recent, message = check(runs, datetime.now(timezone.utc), args.slot,
-                                args.grace_hours)
+        recent, message = check(runs, now, args.slot, args.grace_hours)
     except ValueError as error:
         print(f'::error::Cannot evaluate the scheduled acceptance runs: {error}')
         return 1
@@ -187,6 +237,23 @@ def main(argv=None):
         print(message)
         return 1
     print(message.replace('::error::', '::warning::', 1))
+    # A previous catch-up, a repeated heartbeat or a manual full run leaves a
+    # full-tier run for this slot; starting another matrix would only duplicate
+    # every lane. The read cannot ask for one event: the API hides runs started
+    # with the workflow token there, which is exactly how a catch-up starts.
+    try:
+        attempts = read_runs(args.repository, token,
+                             fetch=partial(runs_since, since=due))
+        already = full_runs(attempts, due)
+    except (urllib.error.URLError, ValueError, OSError) as error:
+        print(f'::error::Cannot read the acceptance runs started for the '
+              f'{due.isoformat()} slot: {error}')
+        return 1
+    if already:
+        started = max(already, key=created_time)
+        print(f'::notice::The {due.isoformat()} slot already has a full acceptance run '
+              f'({started.get("html_url")}), so another matrix is not started')
+        return 0
     try:
         dispatch(args.repository, token, args.commit, args.ref)
     except (urllib.error.URLError, ValueError, OSError) as error:

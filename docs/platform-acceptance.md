@@ -32,6 +32,12 @@ At `16:00` it fails when today's slot still has none, so the miss is reported
 the same day instead of after two days. A catch-up is dispatched once and never
 retried: an ambiguous answer could otherwise start a second full matrix, and a
 late scheduled run that arrives afterwards runs in its own concurrency group.
+Before dispatching, the morning pass reads every acceptance run created since
+that slot, whatever event started it, and starts nothing when one of them is a
+full run: a repeated heartbeat, a previous catch-up or a manual `tier: full` run
+therefore cannot add a second 77-lane matrix to the same slot. The tier comes
+from the `(full)` mark the workflow's `run-name` writes, so a core gate run
+never stands in for the nightly inventory.
 A scheduler that stops starting the nightly run therefore starts the full tier
 again or turns the heartbeat red instead of leaving it silently absent.
 
