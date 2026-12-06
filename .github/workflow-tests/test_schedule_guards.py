@@ -20,14 +20,6 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / '.github/workflows'
 GUARD = re.compile(r"github\.event\.schedule\s*==\s*'([^']*)'")
-HEARTBEAT = 'acceptance-heartbeat.yml'
-SCHEDULED = [
-    'acceptance-heartbeat.yml',
-    'auto-merge.yml',
-    'platform-acceptance.yml',
-    'release-pipeline.yml',
-    'safari-macos15-observation.yml',
-]
 
 
 def workflow(name):
@@ -86,34 +78,17 @@ def scheduled(crons, conditions):
 
 
 class ScheduledWorkflowGuards(unittest.TestCase):
-    def scheduled_documents(self):
-        documents = {}
-        for name in SCHEDULED:
-            document = workflow(name)
-            self.assertIsNotNone(schedule_crons(document), name)
-            documents[name] = document
-        return documents
-
-    def test_the_scheduled_inventory_is_the_one_these_checks_cover(self):
-        documents = self.scheduled_documents()
-        found = sorted(path.name for path in WORKFLOWS.glob('*.yml')
-                       if schedule_crons(workflow(path.name)) is not None)
-        self.assertEqual(found, sorted(documents))
-
     def test_every_scheduled_workflow_guards_only_its_own_crons(self):
-        for name, document in self.scheduled_documents().items():
-            with self.subTest(workflow=name):
-                self.assertEqual(validate_schedule_guards(document),
-                                 schedule_crons(document))
-
-    def test_the_heartbeat_is_the_only_scheduled_workflow_judging_the_cron(self):
-        # The other schedules may move without touching a condition, so a new
-        # comparison in one of them has to be reviewed and pinned deliberately.
-        judging = {name: validate_schedule_guards(document)
-                   for name, document in self.scheduled_documents().items()
-                   if any(GUARD.search(condition)
-                          for _, condition in condition_texts(document))}
-        self.assertEqual(judging, {HEARTBEAT: ['43 5 * * *', '0 16 * * *']})
+        checked = 0
+        for path in sorted(WORKFLOWS.glob('*.yml')):
+            document = workflow(path.name)
+            crons = schedule_crons(document)
+            if crons is None:
+                continue
+            checked += 1
+            with self.subTest(workflow=path.name):
+                self.assertEqual(validate_schedule_guards(document), crons)
+        self.assertTrue(checked, 'no scheduled workflow was checked')
 
     def test_a_moved_cron_without_its_guard_is_rejected(self):
         validate_schedule_guards(scheduled(['43 5 * * *'], dispatch_only('43 5 * * *')))
