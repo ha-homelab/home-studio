@@ -22,7 +22,10 @@ stable **158.0**, native Firefox ESR **153.5.0esr** and native Waterfox
 historical Playwright snapshots, the beta channels, both historical Chrome for
 Testing builds, the phone and tablet profiles, Waterfox 6.7.5, the Intel macOS
 comparisons and the masked-renderer row. It runs every night on the default
-branch (`17 3 * * *`) and on a manual dispatch with `tier: full`.
+branch (`17 3 * * *`) and on a manual dispatch with `tier: full`. One slot gets
+one matrix: every full-tier run shares one concurrency group and queues behind
+the matrix it finds there, and a run that fills a slot another full run already
+started expands no lane of its own.
 
 `acceptance-heartbeat.yml` checks the `03:17` slot in two passes, allowing the
 scheduler to start it up to **12 hours late** (the recorded nightly run started
@@ -30,8 +33,18 @@ scheduler to start it up to **12 hours late** (the recorded nightly run started
 previous slot has no scheduled run, so a skipped night does not stay skipped.
 At `16:00` it fails when today's slot still has none, so the miss is reported
 the same day instead of after two days. A catch-up is dispatched once and never
-retried: an ambiguous answer could otherwise start a second full matrix, and a
-late scheduled run that arrives afterwards runs in its own concurrency group.
+retried: an ambiguous answer could otherwise start a second full matrix. A
+scheduled run that arrives late afterwards cannot add one either. Every full-tier
+run starts in that one concurrency group, which queues a run behind the matrix it
+finds there instead of cancelling it or running beside it, and its first job asks
+`scripts/check-acceptance-schedule.py --slot-covered` whether the slot it fills
+already has a full run. When an older full run for the slot still has a result to
+give, because it is queued, running or successful, the later run starts no lane
+and its verdict stays skipped with them, so the slot keeps the result of the run
+that did start. A full run that failed, was cancelled or timed out leaves the
+slot without that result, so the next run may replace it, and a core gate run
+never stands in for the nightly inventory. An unreadable run list fails that
+check instead of starting a second matrix.
 Before dispatching, the morning pass reads every acceptance run created since
 that slot, whatever event started it, and starts nothing when one of them is a
 full run: a repeated heartbeat, a previous catch-up or a manual `tier: full` run
