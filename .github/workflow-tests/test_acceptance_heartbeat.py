@@ -66,6 +66,24 @@ def workflow(name):
     return yaml.load((WORKFLOWS / name).read_text(encoding='utf-8'), Loader=yaml.BaseLoader)
 
 
+def assert_guards_follow_the_schedule(heartbeat):
+    """Each job must fire on the cron that runs its own pass.
+
+    The conditions are rebuilt from the heartbeat's own schedule: a moved cron
+    with an untouched guard leaves that job permanently switched off, because
+    `github.event.schedule` never matches the old string.
+    """
+    crons = [entry['cron'] for entry in heartbeat['on']['schedule']]
+    assert len(crons) == 2, crons
+    jobs = heartbeat['jobs']
+    assert list(jobs) == ['catch-up', 'daily'], list(jobs)
+    for name, cron in zip(('catch-up', 'daily'), crons):
+        expected = ("github.event_name == 'workflow_dispatch' || "
+                    f"github.event.schedule == '{cron}'")
+        assert jobs[name].get('if') == expected, (name, jobs[name].get('if'), expected)
+    return crons
+
+
 def assert_slot_follows_the_cron(heartbeat, acceptance):
     """Both heartbeat commands judge the slot the acceptance cron schedules.
 
@@ -166,18 +184,29 @@ class HeartbeatWorkflowTests(unittest.TestCase):
     def test_each_slot_runs_its_own_job(self):
         jobs = self.document()['jobs']
         self.assertEqual(set(jobs), {'catch-up', 'daily'})
-        self.assertEqual(jobs['catch-up']['if'],
-                         "github.event_name == 'workflow_dispatch' || "
-                         "github.event.schedule == '43 5 * * *'")
-        self.assertEqual(jobs['daily']['if'],
-                         "github.event_name == 'workflow_dispatch' || "
-                         "github.event.schedule == '0 16 * * *'")
+        self.assertEqual(assert_guards_follow_the_schedule(self.document()),
+                         ['43 5 * * *', '0 16 * * *'])
         for name in ('catch-up', 'daily'):
             job = jobs[name]
             self.assertEqual(job['runs-on'], 'ubuntu-24.04')
             self.assertEqual(job['timeout-minutes'], '5')
             for key in ('continue-on-error', 'strategy', 'needs'):
                 self.assertNotIn(key, job)
+
+    def test_a_schedule_change_moves_each_job_guard(self):
+        heartbeat = self.document()
+        assert_guards_follow_the_schedule(heartbeat)
+        for schedule in (
+                [{'cron': '0 4 * * *'}, {'cron': '0 16 * * *'}],
+                [{'cron': '43 5 * * *'}, {'cron': '30 15 * * *'}],
+                [{'cron': '0 16 * * *'}, {'cron': '43 5 * * *'}],
+                [{'cron': '43 5 * * *'}, {'cron': '0 16 * * *'},
+                 {'cron': '0 22 * * *'}]):
+            with self.subTest(schedule=schedule):
+                moved = copy.deepcopy(heartbeat)
+                moved['on']['schedule'] = schedule
+                with self.assertRaises(AssertionError):
+                    assert_guards_follow_the_schedule(moved)
 
     def test_the_checks_cannot_be_skipped_or_softened(self):
         jobs = self.document()['jobs']
