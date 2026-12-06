@@ -24,10 +24,22 @@ Testing builds, the phone and tablet profiles, Waterfox 6.7.5, the Intel macOS
 comparisons and the masked-renderer row. It runs every night on the default
 branch (`17 3 * * *`) and on a manual dispatch with `tier: full`.
 
-`acceptance-heartbeat.yml` reads the schedule runs that workflow recorded every
-day and fails when none has started for more than two days. A scheduler that
-stops starting the nightly run therefore turns the heartbeat red instead of
-leaving the full tier silently absent.
+`acceptance-heartbeat.yml` checks the `03:17` slot in two passes, allowing the
+scheduler to start it up to **12 hours late** (the recorded nightly run started
+8h47m late). At `05:43` it starts the full tier on the default branch when the
+previous slot has no scheduled run, so a skipped night does not stay skipped.
+At `16:00` it fails when today's slot still has none, so the miss is reported
+the same day instead of after two days. A catch-up is dispatched once and never
+retried: an ambiguous answer could otherwise start a second full matrix, and a
+late scheduled run that arrives afterwards runs in its own concurrency group.
+Before dispatching, the morning pass reads every acceptance run created since
+that slot, whatever event started it, and starts nothing when one of them is a
+full run: a repeated heartbeat, a previous catch-up or a manual `tier: full` run
+therefore cannot add a second 77-lane matrix to the same slot. The tier comes
+from the `(full)` mark the workflow's `run-name` writes, so a core gate run
+never stands in for the nightly inventory.
+A scheduler that stops starting the nightly run therefore starts the full tier
+again or turns the heartbeat red instead of leaving it silently absent.
 
 Every row of the tier a run validates is required: there is no report-only
 browser or allowed failure. A download failure, missing WebGL, browser crash,
