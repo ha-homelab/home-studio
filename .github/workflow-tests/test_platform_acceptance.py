@@ -30,9 +30,27 @@ VERDICT_SCRIPT = 'scripts/acceptance-capacity.py'
 # for that night must expand no lane.
 GUARD = 'slot'
 GUARD_IF = "${{ !cancelled() && needs.slot.outputs.start == 'true' }}"
-GUARD_COMMAND = ('python3 scripts/check-acceptance-schedule.py --slot-covered '
-                 '--slot 03:17 --tier "$ACCEPTANCE_TIER" --run-id "$GITHUB_RUN_ID" '
-                 '--output "$GITHUB_OUTPUT"')
+
+
+def acceptance_slot(document):
+    """The wall-clock slot the nightly cron schedules, written as HH:MM.
+
+    The slot is derived from the cron instead of being copied into this suite:
+    moving the schedule moves the slot, and a guard left on the old time then
+    fails here rather than judging a slot that no run fills.
+    """
+    crons = [entry['cron'] for entry in document['on']['schedule']]
+    assert len(crons) == 1, crons
+    minute, hour, day, month, weekday = crons[0].split()
+    assert (day, month, weekday) == ('*', '*', '*'), crons[0]
+    return f'{int(hour):02d}:{int(minute):02d}'
+
+
+def guard_command(document):
+    """The one command the slot job may run, for the slot its cron schedules."""
+    return ('python3 scripts/check-acceptance-schedule.py --slot-covered '
+            f'--slot {acceptance_slot(document)} --tier "$ACCEPTANCE_TIER" '
+            '--run-id "$GITHUB_RUN_ID" --output "$GITHUB_OUTPUT"')
 
 
 def workflow(name):
@@ -140,7 +158,7 @@ def assert_slot_guard(acceptance):
                                     'persist-credentials': 'false'}, checkout.get('with')
     assert check.get('id') == 'slot', check.get('id')
     assert check.get('env') == {'GITHUB_TOKEN': '${{ github.token }}'}, check.get('env')
-    assert check.get('run') == GUARD_COMMAND, check.get('run')
+    assert check.get('run') == guard_command(acceptance), check.get('run')
     for key in ('if', 'continue-on-error'):
         assert key not in check, (key, check)
     required = {
@@ -902,8 +920,8 @@ class PlatformAcceptanceTests(unittest.TestCase):
         acceptance = workflow('platform-acceptance.yml')
         assert_slot_guard(acceptance)
         assert_immutable_action(self, acceptance['jobs'][GUARD]['steps'][0], 'actions/checkout')
-        self.assertIn('--slot-covered', GUARD_COMMAND)
-        self.assertIn('--run-id', GUARD_COMMAND)
+        self.assertIn('--slot-covered', guard_command(acceptance))
+        self.assertIn('--run-id', guard_command(acceptance))
         mutations = {
             'guard removed': lambda document: document['jobs'].pop(GUARD),
             'guard command weakened': lambda document: document['jobs'][GUARD]['steps'][1].__setitem__(
@@ -933,6 +951,24 @@ class PlatformAcceptanceTests(unittest.TestCase):
                 mutate(changed)
                 with self.assertRaises(AssertionError):
                     assert_slot_guard(changed)
+
+    def test_the_slot_guard_follows_the_nightly_cron(self):
+        acceptance = workflow('platform-acceptance.yml')
+        self.assertEqual(acceptance_slot(acceptance), '03:17')
+        assert_slot_guard(acceptance)
+        # A schedule that is no longer one daily slot cannot keep its guard.
+        for cron in ('0 4 * * *', '17 3 * * 1', '17 3 1 * *'):
+            with self.subTest(cron=cron):
+                moved = copy.deepcopy(acceptance)
+                moved['on']['schedule'] = [{'cron': cron}]
+                with self.assertRaises(AssertionError):
+                    assert_slot_guard(moved)
+        # A guard still judging the previous time finds nothing in the new slot.
+        stale = copy.deepcopy(acceptance)
+        stale['jobs'][GUARD]['steps'][1]['run'] = guard_command(stale).replace(
+            f'--slot {acceptance_slot(stale)}', '--slot 23:59')
+        with self.assertRaises(AssertionError):
+            assert_slot_guard(stale)
 
     def test_every_lane_is_required_and_parallelism_is_bounded(self):
         acceptance = workflow('platform-acceptance.yml')
