@@ -8,7 +8,8 @@ therefore judges the newest due slot with a 12-hour delay allowance: the morning
 pass starts the full tier when the previous slot has no run, and the afternoon
 pass fails when today's slot still has none. These tests pin that policy, the
 two commands, the reads and the dispatch behavior behind them, including the
-check that a slot whose full run already started gets no second matrix.
+check that a slot whose full run already started gets no second dispatch, and the
+guard that keeps the late scheduled run from expanding its own matrix.
 """
 
 import contextlib
@@ -17,6 +18,7 @@ import io
 import json
 import os
 import re
+import tempfile
 import unittest
 import unittest.mock
 import urllib.error
@@ -67,9 +69,11 @@ def stamp(now, hours_ago):
     return (now - timedelta(hours=hours_ago)).isoformat().replace('+00:00', 'Z')
 
 
-def recorded(now, hours_ago, identifier=1, event='schedule', title=FULL_TITLE):
+def recorded(now, hours_ago, identifier=1, event='schedule', title=FULL_TITLE,
+             status='completed', conclusion='success'):
     return {'id': identifier, 'event': event, 'created_at': stamp(now, hours_ago),
             'name': 'Cross-platform acceptance', 'display_title': title,
+            'status': status, 'conclusion': conclusion,
             'html_url': f'https://github.com/o/r/actions/runs/{identifier}'}
 
 
@@ -330,6 +334,49 @@ class DuplicateDispatchTests(unittest.TestCase):
                           '?created=%3E%3D2026-12-04T03%3A17%3A00Z&per_page=100'])
 
 
+class SlotGuardTests(unittest.TestCase):
+    """A slot gets one full matrix, so the run that arrives later stands down."""
+
+    def test_the_current_slot_is_the_newest_one_that_started(self):
+        self.assertEqual(checker.current_slot(MORNING), TODAY_SLOT)
+        self.assertEqual(checker.current_slot(AFTERNOON), TODAY_SLOT)
+        self.assertEqual(checker.current_slot(
+            datetime(2026, 12, 5, 3, 0, tzinfo=timezone.utc)), YESTERDAY_SLOT)
+        self.assertEqual(checker.current_slot(
+            datetime(2026, 12, 6, 0, 30, tzinfo=timezone.utc)), TODAY_SLOT)
+
+    def test_a_running_full_run_covers_the_slot(self):
+        self.assertTrue(checker.claims_slot(
+            recorded(MORNING, 0.2, status='in_progress', conclusion=None), TODAY_SLOT))
+
+    def test_a_successful_full_run_covers_the_slot(self):
+        self.assertTrue(checker.claims_slot(recorded(MORNING, 2), TODAY_SLOT))
+
+    def test_a_run_that_gave_no_result_leaves_the_slot_to_the_next_one(self):
+        for conclusion in ('failure', 'cancelled', 'timed_out', 'startup_failure'):
+            with self.subTest(conclusion=conclusion):
+                self.assertFalse(checker.claims_slot(
+                    recorded(MORNING, 2, conclusion=conclusion), TODAY_SLOT))
+
+    def test_a_core_run_never_covers_the_slot(self):
+        self.assertFalse(checker.claims_slot(
+            recorded(MORNING, 2, title=CORE_TITLE), TODAY_SLOT))
+
+    def test_a_full_run_before_the_slot_does_not_cover_it(self):
+        self.assertFalse(checker.claims_slot(recorded(MORNING, 27), TODAY_SLOT))
+
+    def test_a_run_without_a_creation_time_fails_closed(self):
+        with self.assertRaises(ValueError):
+            checker.claims_slot({'id': 13, 'name': FULL_TITLE, 'status': 'completed'},
+                                TODAY_SLOT)
+
+    def test_only_an_older_run_can_claim_the_slot(self):
+        runs = [recorded(MORNING, 2, identifier=41), recorded(MORNING, 1, identifier=42)]
+        self.assertEqual([run['id'] for run in checker.covering_runs(runs, TODAY_SLOT, 42)],
+                         [41])
+        self.assertEqual(checker.covering_runs(runs, TODAY_SLOT, 41), [])
+
+
 class DispatchTests(unittest.TestCase):
     def test_the_catch_up_starts_the_full_tier_for_the_commit(self):
         recorder = Recorder()
@@ -476,6 +523,99 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(reader.call_args_list[1].kwargs['fetch'].keywords['since'],
                          YESTERDAY_SLOT)
         dispatcher.assert_called_once()
+
+    def guard_output(self, reads, argv=(), moment=MORNING):
+        """Run the slot guard and return its exit status, log and step output."""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'output'
+            result, output, _ = self.run_main(
+                reads=reads, moment=moment,
+                argv=['--slot-covered', '--run-id', '500', '--output', str(path), *argv])
+            written = path.read_text(encoding='utf-8') if path.exists() else ''
+        return result, output, written
+
+    def test_a_slot_another_full_run_started_starts_no_matrix(self):
+        result, output, written = self.guard_output(
+            [[recorded(MORNING, 2, identifier=41, status='in_progress', conclusion=None)]])
+        self.assertEqual(result, 0)
+        self.assertIn('already has a full acceptance run', output)
+        self.assertIn(TODAY_SLOT.isoformat(), output)
+        self.assertEqual(written, 'start=false\n')
+
+    def test_a_slot_without_a_full_run_starts_its_matrix(self):
+        result, output, written = self.guard_output([[]])
+        self.assertEqual(result, 0)
+        self.assertIn('has no full acceptance run yet', output)
+        self.assertEqual(written, 'start=true\n')
+
+    def test_a_failed_full_run_does_not_stop_the_matrix(self):
+        result, _output, written = self.guard_output(
+            [[recorded(MORNING, 2, identifier=41, conclusion='failure')]])
+        self.assertEqual(result, 0)
+        self.assertEqual(written, 'start=true\n')
+
+    def test_a_run_never_counts_itself(self):
+        result, _output, written = self.guard_output(
+            [[recorded(MORNING, 0.1, identifier=500)]])
+        self.assertEqual(result, 0)
+        self.assertEqual(written, 'start=true\n')
+
+    def test_an_unreadable_slot_fails_closed(self):
+        result, output, written = self.guard_output([api_error(503)])
+        self.assertEqual(result, 1)
+        self.assertIn('Cannot read the acceptance runs started for the', output)
+        self.assertEqual(written, '')
+
+    def test_the_guard_reads_since_its_own_slot(self):
+        reader = unittest.mock.MagicMock(return_value=[])
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory:
+            with unittest.mock.patch.dict(os.environ, {'GITHUB_TOKEN': 'token',
+                                                       'GITHUB_SHA': 'deadbeef'}), \
+                    unittest.mock.patch.object(checker, 'datetime', frozen(MORNING)), \
+                    unittest.mock.patch.object(checker, 'read_runs', reader), \
+                    contextlib.redirect_stdout(output):
+                self.assertEqual(checker.main([
+                    '--repository', 'owner/repo', '--slot-covered', '--run-id', '500',
+                    '--output', str(Path(directory) / 'output')]), 0)
+        self.assertEqual(reader.call_args.kwargs['fetch'].keywords['since'], TODAY_SLOT)
+
+    def test_the_core_tier_never_reads_or_stands_down(self):
+        reader = unittest.mock.MagicMock()
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'output'
+            with unittest.mock.patch.dict(os.environ, {'GITHUB_TOKEN': 'token',
+                                                       'GITHUB_SHA': 'deadbeef'}), \
+                    unittest.mock.patch.object(checker, 'datetime', frozen(MORNING)), \
+                    unittest.mock.patch.object(checker, 'read_runs', reader), \
+                    contextlib.redirect_stdout(output):
+                result = checker.main([
+                    '--repository', 'owner/repo', '--slot-covered', '--tier', 'core',
+                    '--run-id', '500', '--output', str(path)])
+            written = path.read_text(encoding='utf-8')
+        self.assertEqual(result, 0)
+        self.assertEqual(written, 'start=true\n')
+        reader.assert_not_called()
+
+    def test_the_guard_requires_the_run_it_answers_for(self):
+        identity = {name: value for name, value in os.environ.items()
+                    if name != 'GITHUB_RUN_ID'}
+        identity['GITHUB_TOKEN'] = 'token'
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'output'
+            with unittest.mock.patch.dict(os.environ, identity, clear=True), \
+                    unittest.mock.patch.object(checker, 'datetime', frozen(MORNING)), \
+                    unittest.mock.patch.object(checker, 'read_runs',
+                                               unittest.mock.MagicMock(return_value=[])), \
+                    contextlib.redirect_stdout(output):
+                result = checker.main(['--repository', 'owner/repo', '--slot-covered',
+                                       '--output', str(path)])
+            written = path.read_text(encoding='utf-8') if path.exists() else ''
+        self.assertEqual(result, 1)
+        self.assertIn('--run-id is required', output.getvalue())
+        self.assertEqual(written, '')
 
     def test_the_afternoon_check_reads_only_the_scheduled_runs(self):
         reader = unittest.mock.MagicMock(return_value=[recorded(AFTERNOON, 3.9)])

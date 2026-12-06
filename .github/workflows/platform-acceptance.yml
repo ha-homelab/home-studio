@@ -29,11 +29,14 @@ env:
   ACCEPTANCE_TIER: ${{ inputs.tier || 'full' }}
 # One run per pull request, otherwise per commit. A newer push supersedes the
 # previous matrix, whose queued lanes would otherwise hold hosted runners the
-# new run needs; a commit alone still serialises runs that report for it, and
-# tonight's schedule supersedes last night's instead of stacking on top of it.
+# new run needs; a commit alone still serialises runs that report for it. Every
+# full-tier run shares one group instead, and queues behind the matrix it finds
+# there rather than superseding it: a scheduled run that starts hours late must
+# never expand its own 77 lanes beside the catch-up the heartbeat already
+# started for that night.
 concurrency:
-  group: acceptance-${{ inputs.pr || inputs.commit || 'nightly' }}
-  cancel-in-progress: true
+  group: acceptance-${{ (inputs.tier || 'full') == 'full' && 'full' || (inputs.pr || inputs.commit) }}
+  cancel-in-progress: ${{ (inputs.tier || 'full') != 'full' }}
 
 permissions:
   contents: read
@@ -43,8 +46,39 @@ defaults:
     shell: bash
 
 jobs:
+  # A slot gets one matrix. The heartbeat cannot take back a catch-up it already
+  # dispatched, so a scheduled run that arrives afterwards asks this job first
+  # and expands nothing when the slot already has a full run that still gives it
+  # a result. Only the full tier fills a slot. A read that fails here fails the
+  # run instead of starting a second matrix, and every lane below starts only
+  # when this job reports `start=true`.
+  slot:
+    name: Decide whether this run expands the full tier
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      start: ${{ steps.slot.outputs.start }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          persist-credentials: false
+      - name: Look for the full run this slot already started
+        id: slot
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >-
+          python3 scripts/check-acceptance-schedule.py --slot-covered
+          --slot 03:17 --tier "$ACCEPTANCE_TIER" --run-id "$GITHUB_RUN_ID"
+          --output "$GITHUB_OUTPUT"
+
   matrix:
     name: Validate the required browser inventory
+    needs: slot
+    if: ${{ !cancelled() && needs.slot.outputs.start == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -69,6 +103,8 @@ jobs:
 
   install:
     name: Package and install (${{ matrix.os }})
+    needs: slot
+    if: ${{ !cancelled() && needs.slot.outputs.start == 'true' }}
     strategy:
       fail-fast: false
       max-parallel: 3
@@ -104,7 +140,8 @@ jobs:
 
   browser:
     name: Browser (${{ matrix.os }}, ${{ matrix.id }})
-    needs: matrix
+    needs: [slot, matrix]
+    if: ${{ !cancelled() && needs.slot.outputs.start == 'true' }}
     strategy:
       fail-fast: false
       max-parallel: 10
@@ -266,7 +303,8 @@ jobs:
 
   native-browser:
     name: Native browser (${{ matrix.os }}, ${{ matrix.id }})
-    needs: matrix
+    needs: [slot, matrix]
+    if: ${{ !cancelled() && needs.slot.outputs.start == 'true' }}
     strategy:
       fail-fast: false
       max-parallel: 3
@@ -346,6 +384,8 @@ jobs:
 
   safari:
     name: Safari (macos-15, installed stable)
+    needs: slot
+    if: ${{ !cancelled() && needs.slot.outputs.start == 'true' }}
     runs-on: macos-15
     timeout-minutes: 25
     continue-on-error: true
@@ -383,17 +423,21 @@ jobs:
   # cannot make this run red on its own. This verdict is the blocking result for
   # this run: it reads the recorded jobs and requires a real, passing execution
   # from every expanded lane, tolerating only a job that recorded no steps at all
-  # on a macOS host. The required gate starts and judges this run separately,
-  # because a cancellation here would otherwise reach the gate itself.
+  # on a macOS host. A run that stood down for a slot another full run already
+  # fills expanded no lane, so this verdict stays skipped with them and the slot
+  # keeps the result of the run that did start. The required gate starts and
+  # judges this run separately, because a cancellation here would otherwise
+  # reach the gate itself.
   acceptance:
     name: Acceptance verdict
     needs:
+      - slot
       - matrix
       - install
       - browser
       - native-browser
       - safari
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.slot.outputs.start == 'true' }}
     runs-on: ubuntu-24.04
     # The verdict waits up to five minutes for GitHub to finalise the lanes'
     # step results, so the job keeps room for that wait on top of its own work.

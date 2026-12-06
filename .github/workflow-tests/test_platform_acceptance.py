@@ -25,6 +25,14 @@ PREPARED_OR_OTHER_OS = "${{ !cancelled() && (matrix.os != 'macos-15-intel' || st
 LANES = ('install', 'browser', 'native-browser', 'safari')
 VERDICT = 'acceptance'
 VERDICT_SCRIPT = 'scripts/acceptance-capacity.py'
+# The job that decides whether a full-tier run expands its own matrix. A slot
+# gets one matrix: the run that arrives after another full run already started
+# for that night must expand no lane.
+GUARD = 'slot'
+GUARD_IF = "${{ !cancelled() && needs.slot.outputs.start == 'true' }}"
+GUARD_COMMAND = ('python3 scripts/check-acceptance-schedule.py --slot-covered '
+                 '--slot 03:17 --tier "$ACCEPTANCE_TIER" --run-id "$GITHUB_RUN_ID" '
+                 '--output "$GITHUB_OUTPUT"')
 
 
 def workflow(name):
@@ -114,6 +122,41 @@ def assert_observation_verdict(document):
     }, step.get('env')
 
 
+def assert_slot_guard(acceptance):
+    """A slot gets one full matrix: the later run expands no lane of its own."""
+    jobs = acceptance['jobs']
+    guard = jobs.get(GUARD) or {}
+    assert guard.get('runs-on') == 'ubuntu-24.04', guard.get('runs-on')
+    assert int(guard.get('timeout-minutes', 0)) == 5, guard.get('timeout-minutes')
+    assert guard.get('permissions') == {'contents': 'read', 'actions': 'read'}, guard.get('permissions')
+    for key in ('if', 'continue-on-error', 'needs'):
+        assert key not in guard, (key, guard)
+    assert guard.get('outputs') == {'start': '${{ steps.slot.outputs.start }}'}, guard.get('outputs')
+    steps = guard.get('steps') or []
+    assert len(steps) == 2, steps
+    checkout, check = steps
+    assert checkout.get('uses', '').startswith('actions/checkout@'), checkout.get('uses')
+    assert checkout.get('with') == {'ref': '${{ inputs.commit || github.sha }}',
+                                    'persist-credentials': 'false'}, checkout.get('with')
+    assert check.get('id') == 'slot', check.get('id')
+    assert check.get('env') == {'GITHUB_TOKEN': '${{ github.token }}'}, check.get('env')
+    assert check.get('run') == GUARD_COMMAND, check.get('run')
+    for key in ('if', 'continue-on-error'):
+        assert key not in check, (key, check)
+    required = {
+        'matrix': GUARD,
+        'install': GUARD,
+        'safari': GUARD,
+        'browser': [GUARD, 'matrix'],
+        'native-browser': [GUARD, 'matrix'],
+        VERDICT: [GUARD, 'matrix', *LANES],
+    }
+    assert set(jobs) == {GUARD, *required}, set(jobs)
+    for name, needs in required.items():
+        assert jobs[name].get('needs') == needs, (name, jobs[name].get('needs'))
+        assert jobs[name].get('if') == GUARD_IF, (name, jobs[name].get('if'))
+
+
 def assert_isolated_acceptance(package, acceptance):
     """The matrix must run outside the required call tree, judged from its run."""
     assert set(acceptance['on']) == {'workflow_dispatch', 'schedule'}, acceptance['on']
@@ -133,9 +176,12 @@ def assert_isolated_acceptance(package, acceptance):
         ' for ${{ inputs.commit || github.sha }}'), acceptance['run-name']
     # One matrix per pull request, so a superseded push stops holding the hosted
     # runners its successor needs; a bare commit still serialises its own runs.
+    # The full tier is serialised without being superseded, so a late scheduled
+    # run queues behind the catch-up of its slot instead of running beside it.
     assert acceptance['concurrency'] == {
-        'group': "acceptance-${{ inputs.pr || inputs.commit || 'nightly' }}",
-        'cancel-in-progress': 'true'}, acceptance['concurrency']
+        'group': ("acceptance-${{ (inputs.tier || 'full') == 'full' && 'full' || "
+                  '(inputs.pr || inputs.commit) }}'),
+        'cancel-in-progress': "${{ (inputs.tier || 'full') != 'full' }}"}, acceptance['concurrency']
     job = package['jobs']['platforms']
     assert 'uses' not in job, job.get('uses')
     assert job['permissions'] == {'contents': 'read', 'actions': 'write'}, job['permissions']
@@ -703,7 +749,8 @@ class PlatformAcceptanceTests(unittest.TestCase):
         """Runner provisioning losses must be provable, bounded and visible."""
         self.assertEqual(acceptance['permissions'], {'contents': 'read'})
         self.assertEqual(set(acceptance['jobs']),
-                         {'matrix', 'install', 'browser', 'native-browser', 'safari', VERDICT})
+                         {GUARD, 'matrix', 'install', 'browser', 'native-browser', 'safari',
+                          VERDICT})
         jobs = acceptance['jobs']
         self.assertNotIn('continue-on-error', jobs['matrix'])
         for name in LANES:
@@ -712,10 +759,10 @@ class PlatformAcceptanceTests(unittest.TestCase):
                 self.assertNotIn('continue-on-error', step, name)
         verdict = jobs[VERDICT]
         self.assertNotIn('continue-on-error', verdict)
-        self.assertEqual(verdict.get('if'), '${{ !cancelled() }}')
+        self.assertEqual(verdict.get('if'), GUARD_IF)
         self.assertEqual(verdict.get('timeout-minutes'), '10')
         self.assertEqual(verdict.get('permissions'), {'contents': 'read', 'actions': 'read'})
-        self.assertEqual(verdict.get('needs'), ['matrix', *LANES])
+        self.assertEqual(verdict.get('needs'), [GUARD, 'matrix', *LANES])
         runs = [step for step in verdict['steps'] if 'run' in step]
         self.assertEqual(len(runs), 1)
         self.assertEqual(runs[0].get('run'),
@@ -792,6 +839,7 @@ class PlatformAcceptanceTests(unittest.TestCase):
         self.assertNotIn('continue-on-error', caller)
         assert_isolated_acceptance(workflow('package.yml'), workflow('platform-acceptance.yml'))
         self.assert_capacity_verdict(workflow('platform-acceptance.yml'))
+        assert_slot_guard(workflow('platform-acceptance.yml'))
         release = workflow('release-pipeline.yml')['jobs']
         self.assertEqual(release['checks']['uses'], './.github/workflows/quality-gate.yml')
         self.assertEqual(release['checks']['with']['force-full'], 'true')
@@ -828,6 +876,11 @@ class PlatformAcceptanceTests(unittest.TestCase):
             'gate dispatch without a reviewed tier': lambda document: document['jobs']['platforms']['steps'][1].__setitem__(
                 'run', 'python3 scripts/start-acceptance-run.py --commit "$GITHUB_SHA" '
                        '--output "$GITHUB_OUTPUT"'),
+            'nightly matrix in a group of its own': lambda document: document.__setitem__(
+                'concurrency', {'group': "acceptance-${{ inputs.pr || inputs.commit || 'nightly' }}",
+                                'cancel-in-progress': 'true'}),
+            'nightly matrix superseded by its successor': lambda document: document[
+                'concurrency'].__setitem__('cancel-in-progress', 'true'),
         }.items():
             with self.subTest(mutation=name):
                 if name.startswith('gate'):
@@ -845,16 +898,57 @@ class PlatformAcceptanceTests(unittest.TestCase):
         with self.assertRaises(AssertionError):
             assert_isolated_acceptance(package, unpinned)
 
+    def test_one_full_matrix_per_slot_and_a_late_run_expands_no_lane(self):
+        acceptance = workflow('platform-acceptance.yml')
+        assert_slot_guard(acceptance)
+        assert_immutable_action(self, acceptance['jobs'][GUARD]['steps'][0], 'actions/checkout')
+        self.assertIn('--slot-covered', GUARD_COMMAND)
+        self.assertIn('--run-id', GUARD_COMMAND)
+        mutations = {
+            'guard removed': lambda document: document['jobs'].pop(GUARD),
+            'guard command weakened': lambda document: document['jobs'][GUARD]['steps'][1].__setitem__(
+                'run', 'true'),
+            'guard without its run': lambda document: document['jobs'][GUARD]['steps'][1].pop('run'),
+            'guard cannot read actions': lambda document: document['jobs'][GUARD].__setitem__(
+                'permissions', {'contents': 'read'}),
+            'guard softened': lambda document: document['jobs'][GUARD].__setitem__(
+                'continue-on-error', 'true'),
+            'guard without a bounded read': lambda document: document['jobs'][GUARD].__setitem__(
+                'timeout-minutes', '30'),
+            'guard skipped': lambda document: document['jobs'][GUARD].__setitem__('if', 'false'),
+            'guard reads another ref': lambda document: document['jobs'][GUARD]['steps'][0][
+                'with'].__setitem__('ref', '${{ github.sha }}'),
+            'lane starting on any answer': lambda document: document['jobs']['browser'].__setitem__(
+                'if', '${{ always() }}'),
+            'lane ignoring the guard': lambda document: document['jobs']['install'].pop('if'),
+            'lane without the guard job': lambda document: document['jobs']['safari'].pop('needs'),
+            'verdict deciding for a skipped matrix': lambda document: document['jobs'][VERDICT].__setitem__(
+                'if', '${{ !cancelled() }}'),
+            'verdict without the guard': lambda document: document['jobs'][VERDICT][
+                'needs'].remove(GUARD),
+        }
+        for name, mutate in mutations.items():
+            with self.subTest(mutation=name):
+                changed = copy.deepcopy(acceptance)
+                mutate(changed)
+                with self.assertRaises(AssertionError):
+                    assert_slot_guard(changed)
+
     def test_every_lane_is_required_and_parallelism_is_bounded(self):
         acceptance = workflow('platform-acceptance.yml')
         self.assertEqual(set(acceptance['on']), {'workflow_dispatch', 'schedule'})
         self.assertEqual(acceptance['permissions'], {'contents': 'read'})
         self.assertEqual(set(acceptance['jobs']),
-                         {'matrix', 'install', 'browser', 'native-browser', 'safari', VERDICT})
+                         {GUARD, 'matrix', 'install', 'browser', 'native-browser', 'safari',
+                          VERDICT})
         for name, job in acceptance['jobs'].items():
             with self.subTest(job=name):
-                if name != VERDICT:
+                # A lane may stand down only for the one documented reason: the
+                # slot this run fills already has the full run that validates it.
+                if name == GUARD:
                     self.assertNotIn('if', job)
+                else:
+                    self.assertEqual(job.get('if'), GUARD_IF, name)
                 self.assertLessEqual(int(job['timeout-minutes']), 25)
                 for step in job['steps']:
                     self.assertNotIn('continue-on-error', step)
@@ -868,7 +962,7 @@ class PlatformAcceptanceTests(unittest.TestCase):
         self.assertEqual(set(manifest['platforms']), PLATFORMS)
         self.assertEqual(manifest['safari'], [jobs['safari']['runs-on']])
         for job, output in [('browser', 'browser'), ('native-browser', 'native')]:
-            self.assertEqual(jobs[job]['needs'], 'matrix')
+            self.assertEqual(jobs[job]['needs'], [GUARD, 'matrix'])
             self.assertEqual(jobs[job]['strategy']['matrix'], '${{ fromJSON(needs.matrix.outputs.' + output + ') }}')
             self.assertEqual(jobs[job]['runs-on'], '${{ matrix.os }}')
             self.assertEqual({row['os'] for row in inventory()[output]['include']}, PLATFORMS | {'macos-15-intel'})

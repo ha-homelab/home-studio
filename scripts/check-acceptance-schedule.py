@@ -25,6 +25,12 @@ either, so the morning pass first reads every acceptance run created since the
 slot, whatever event started it, and starts nothing when one of them already
 validated the full tier: a previous catch-up or a manual `tier: full` run covers
 the slot just as a scheduled one does.
+
+A slot also gets one matrix, not two. A scheduled run can start hours late,
+after the morning pass already started the full tier for the same night, and the
+heartbeat cannot take that dispatch back. `platform-acceptance.yml` therefore
+asks this script first, with `--slot-covered`, and starts no lane of its own when
+an older full run for the slot still gives it a result.
 """
 from __future__ import annotations
 
@@ -46,6 +52,7 @@ WORKFLOW = 'platform-acceptance.yml'
 # a late run from being reported as a missing one.
 DEFAULT_SLOT = '03:17'
 DEFAULT_GRACE_HOURS = 12
+TIERS = ('core', 'full')
 TIER = 'full'
 # The workflow titles every full run, scheduled or dispatched, with this mark in
 # its `run-name`; the runs list exposes no dispatch inputs, so it is the only
@@ -68,6 +75,12 @@ def due_slot(now, slot=DEFAULT_SLOT, grace_hours=DEFAULT_GRACE_HOURS):
     if due + timedelta(hours=grace_hours) > now:
         due -= timedelta(days=1)
     return due
+
+
+def current_slot(now, slot=DEFAULT_SLOT):
+    """The newest nightly slot that has already started."""
+    start = slot_time(now, slot)
+    return start if start <= now else start - timedelta(days=1)
 
 
 def created_time(run):
@@ -144,6 +157,30 @@ def full_runs(runs, since):
             if FULL_MARK in titles(run) and created_time(run) >= since]
 
 
+def claims_slot(run, slot_start):
+    """Report whether one run already covers the full tier for a slot.
+
+    A full run created inside the slot covers it while it still has a result to
+give: a queued, waiting or running matrix will report one, and a successful
+matrix already did. A failed, cancelled, timed-out or unstarted one leaves the
+slot without that result, so a later run may still replace it.
+    """
+    if FULL_MARK not in titles(run) or created_time(run) < slot_start:
+        return False
+    return run.get('status') != 'completed' or run.get('conclusion') == 'success'
+
+
+def covering_runs(runs, slot_start, run_id):
+    """The runs that already claim the slot this run would fill.
+
+    Only a run created before this one can claim it: of two runs racing for one
+    slot, the older one runs and the newer one stands down, so neither read order
+    can leave the slot without a matrix or give it two.
+    """
+    return [run for run in runs
+            if int(run.get('id') or 0) < run_id and claims_slot(run, slot_start)]
+
+
 def runs_since(repository, token, since, opener=urllib.request.urlopen):
     """Read every run created since one instant, whatever event started it.
 
@@ -192,6 +229,47 @@ def dispatch(repository, token, commit, ref='main', tier=TIER,
         response.read()
 
 
+def emit(path, name, value):
+    """Record one step output, and the same answer in the job log."""
+    print(f'{name}={value}')
+    if path:
+        with open(path, 'a', encoding='utf-8') as handle:
+            handle.write(f'{name}={value}\n')
+    return 0
+
+
+def report_start(args, token, slot_start):
+    """Say whether this run may expand its matrix, and record that answer.
+
+    The run that fills a slot starts the matrix only while no older full run
+already gives the slot its result. The answer is written as `start`, so a run
+that cannot read the slot fails instead of leaving the lanes to start on an
+answer it does not have.
+    """
+    if args.tier != TIER:
+        print(f'The {args.tier} tier fills no nightly slot, so this run starts its own '
+              'matrix')
+        return emit(args.output, 'start', 'true')
+    if not args.run_id:
+        print('::error::--run-id is required to tell this run from the runs it reads')
+        return 1
+    try:
+        runs = read_runs(args.repository, token,
+                         fetch=partial(runs_since, since=slot_start))
+        covering = covering_runs(runs, slot_start, args.run_id)
+    except (urllib.error.URLError, ValueError, OSError) as error:
+        print(f'::error::Cannot read the acceptance runs started for the '
+              f'{slot_start.isoformat()} slot: {error}')
+        return 1
+    if covering:
+        started = max(covering, key=created_time)
+        print(f'::notice::The {slot_start.isoformat()} slot already has a full acceptance '
+              f'run ({started.get("html_url")}), so this run starts no matrix')
+        return emit(args.output, 'start', 'false')
+    print(f'The {slot_start.isoformat()} slot has no full acceptance run yet')
+    return emit(args.output, 'start', 'true')
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--repository', default=os.environ.get('GITHUB_REPOSITORY', ''))
@@ -199,8 +277,18 @@ def main(argv=None):
                         help='UTC time of the nightly acceptance slot')
     parser.add_argument('--grace-hours', type=int, default=DEFAULT_GRACE_HOURS,
                         help='Hours the scheduler may start a slot late')
-    parser.add_argument('--dispatch-missing', action='store_true',
-                        help='Start the full tier for --commit when the due slot has no run')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--dispatch-missing', action='store_true',
+                       help='Start the full tier for --commit when the due slot has no run')
+    modes.add_argument('--slot-covered', action='store_true',
+                       help='Start no matrix when the slot this run fills already has '
+                            'a full run, and report that as `start`')
+    parser.add_argument('--tier', choices=TIERS, default=TIER,
+                        help='Tier this run validates (only the full tier fills a slot)')
+    parser.add_argument('--run-id', type=int, default=int(os.environ.get('GITHUB_RUN_ID') or 0),
+                        help='The run asking, so a run never counts itself')
+    parser.add_argument('--output', default=os.environ.get('GITHUB_OUTPUT', ''),
+                        help='File that receives the reported `start` value')
     parser.add_argument('--commit', default=os.environ.get('GITHUB_SHA', ''),
                         help='Commit the catch-up run must test (defaults to GITHUB_SHA)')
     parser.add_argument('--ref', default='main',
@@ -217,9 +305,12 @@ def main(argv=None):
     now = datetime.now(timezone.utc)
     try:
         due = due_slot(now, args.slot, args.grace_hours)
+        slot_start = current_slot(now, args.slot)
     except ValueError as error:
         print(f'::error::Cannot evaluate the scheduled acceptance runs: {error}')
         return 1
+    if args.slot_covered:
+        return report_start(args, token, slot_start)
     try:
         runs = read_runs(args.repository, token)
     except (urllib.error.URLError, ValueError, OSError) as error:
