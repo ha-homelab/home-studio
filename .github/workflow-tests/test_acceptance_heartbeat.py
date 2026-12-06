@@ -13,6 +13,7 @@ guard that keeps the late scheduled run from expanding its own matrix.
 """
 
 import contextlib
+import copy
 import importlib.util
 import io
 import json
@@ -63,6 +64,25 @@ def frozen(moment):
 
 def workflow(name):
     return yaml.load((WORKFLOWS / name).read_text(encoding='utf-8'), Loader=yaml.BaseLoader)
+
+
+def assert_slot_follows_the_cron(heartbeat, acceptance):
+    """Both heartbeat commands judge the slot the acceptance cron schedules.
+
+    The slot is derived from that cron, and the script default must agree, so a
+    schedule change cannot leave the heartbeat (or the script) on the old time.
+    """
+    crons = acceptance['on']['schedule']
+    assert len(crons) == 1, crons
+    minute, hour, day, month, weekday = crons[0]['cron'].split()
+    assert (day, month, weekday) == ('*', '*', '*'), crons[0]
+    slot = f'{int(hour):02d}:{int(minute):02d}'
+    assert checker.DEFAULT_SLOT == slot, (checker.DEFAULT_SLOT, slot)
+    for name, job in heartbeat['jobs'].items():
+        run = job['steps'][1]['run']
+        assert f'--slot {slot}' in run, (name, run)
+        assert f'--grace-hours {checker.DEFAULT_GRACE_HOURS}' in run, (name, run)
+    return slot
 
 
 def stamp(now, hours_ago):
@@ -192,16 +212,23 @@ class HeartbeatWorkflowTests(unittest.TestCase):
     def test_the_workflow_and_the_script_agree_on_the_slot_and_delay(self):
         self.assertTrue((WORKFLOWS / checker.WORKFLOW).exists(), checker.WORKFLOW)
         self.assertEqual(checker.WORKFLOW, ACCEPTANCE)
-        cron = workflow(ACCEPTANCE)['on']['schedule'][0]['cron']
-        minute, hour = cron.split()[:2]
-        slot = f'{int(hour):02d}:{int(minute):02d}'
-        self.assertEqual(checker.DEFAULT_SLOT, slot)
-        self.assertEqual(checker.DEFAULT_SLOT, '03:17')
+        slot = assert_slot_follows_the_cron(self.document(), workflow(ACCEPTANCE))
+        self.assertEqual(slot, '03:17')
         self.assertEqual(checker.DEFAULT_GRACE_HOURS, 12)
-        for job in self.document()['jobs'].values():
-            run = job['steps'][1]['run']
-            self.assertIn(f'--slot {slot}', run)
-            self.assertIn(f'--grace-hours {checker.DEFAULT_GRACE_HOURS}', run)
+
+    def test_a_schedule_change_moves_every_command_that_judges_the_slot(self):
+        acceptance = workflow(ACCEPTANCE)
+        heartbeat = self.document()
+        assert_slot_follows_the_cron(heartbeat, acceptance)
+        moved = copy.deepcopy(acceptance)
+        moved['on']['schedule'] = [{'cron': '0 4 * * *'}]
+        with self.assertRaises(AssertionError):
+            assert_slot_follows_the_cron(heartbeat, moved)
+        stale = copy.deepcopy(heartbeat)
+        stale['jobs']['daily']['steps'][1]['run'] = stale['jobs']['daily']['steps'][1][
+            'run'].replace('--slot 03:17', '--slot 04:00')
+        with self.assertRaises(AssertionError):
+            assert_slot_follows_the_cron(stale, acceptance)
 
     def test_the_run_name_marks_the_full_tier_the_catch_up_looks_for(self):
         run_name = workflow(ACCEPTANCE)['run-name']
