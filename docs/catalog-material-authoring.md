@@ -1,6 +1,6 @@
 # Stock catalog geometry and physical surfaces
 
-The offline catalog contains 216 orbitable models composed of 2,341 named parts.
+The offline catalog contains 218 orbitable models composed of 2,368 named parts.
 These are authored approximations of furniture, appliances, plants, vehicles and
 decorative objects. They are not scans or photographs of a particular product.
 They remain ordinary meshes: no camera-facing photographic billboards are used.

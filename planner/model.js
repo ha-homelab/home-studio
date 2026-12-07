@@ -1,5 +1,5 @@
 // Pure, metric project operations shared by the editor and its checks.
-import { validateFurnitureAppearance, supportsCurtain, getCatalogModel } from './furniture.js';
+import { validateFurnitureAppearance, coverBindingModes, getCatalogModel } from './furniture.js';
 import { ValidationError } from './validation.js';
 import { validateSite } from './site-model.js';
 import { validateDocumentation } from './documentation-model.js';
@@ -228,8 +228,9 @@ export function validateProject(project, { complete = false } = {}) {
       if (item.entity_id && !/^[a-z_]+\.[a-z0-9_]+$/.test(item.entity_id)) fail('Entity ID must look like light.living_room (lowercase domain.object_id).', 'Entity ID must look like light.living_room (lowercase domain.object_id).');
       if (Object.hasOwn(item, 'curtain')) {
         fields(item.curtain, ['opening_id', 'mode'], 'Curtain binding');
-        if (!supportsCurtain(getCatalogModel(item.model_id))) fail('A curtain binding requires a curtain design.');
-        if (!['left', 'right', 'pair'].includes(item.curtain.mode)) fail('Curtain opening mode must be left, right, or pair.');
+        const modes = coverBindingModes(getCatalogModel(item.model_id));
+        if (!modes.length) fail('A window binding requires a curtain, blind or shutter design.');
+        if (!modes.includes(item.curtain.mode)) fail(modes[0] === 'pair' ? 'Curtain opening mode must be left, right, or pair.' : 'Choose the movement this window covering design supports.');
         id(item.curtain.opening_id, ID, 'Curtain window');
         if (!f.openings.some(opening => opening.id === item.curtain.opening_id && opening.type === 'window')) fail('Choose an existing window on this floor for the curtain.');
         if (item.entity_id && !item.entity_id.startsWith('cover.')) fail('A bound curtain must use a cover entity, or leave the entity empty.');

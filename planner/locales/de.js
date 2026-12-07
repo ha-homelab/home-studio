@@ -219,6 +219,8 @@ export default {
   "model.curtain_pair_open": "Offenes Vorhangpaar mit Raffhaltern",
   "model.curtain_pair_closed": "Vollständig geschlossenes Vorhangpaar",
   "model.roller_blind": "Teilweise heruntergelassenes Rollo",
+  "model.venetian_blind": "Venetian blind with tilted slats",
+  "model.louvered_shutter": "Louvered window shutter",
   "model.coat_tree": "Verzweigter Garderobenständer",
   "model.shoe_storage_bench": "Schuhbank mit Polster",
   "model.folding_room_screen": "Dreiteiliger Stoffparavent",

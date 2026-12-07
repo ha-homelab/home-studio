@@ -516,6 +516,8 @@ export default {
   "model.curtain_pair_open": "बाँधकर खोले गए पर्दों की जोड़ी",
   "model.curtain_pair_closed": "पूरी बंद पर्दों की जोड़ी",
   "model.roller_blind": "कुछ नीचे किया गया रोलर पर्दा",
+  "model.venetian_blind": "Venetian blind with tilted slats",
+  "model.louvered_shutter": "Louvered window shutter",
   "model.coat_tree": "शाखाओं वाला कोट स्टैंड",
   "model.shoe_storage_bench": "जूते रखने वाली गद्देदार बेंच",
   "model.folding_room_screen": "तीन पैनलों वाला कपड़े का कक्ष विभाजक",

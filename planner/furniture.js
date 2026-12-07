@@ -9,6 +9,12 @@ export const PATTERNS = ['none', 'stripes', 'checks', 'diamonds', 'dots', 'herri
 export const getCatalogModel = id => models.get(id) || null;
 export const getCatalogStyle = id => styles.get(id) || null;
 export const supportsCurtain = model => ['curtain_pair_open', 'curtain_pair_closed'].includes(model?.id);
+// Window coverings declare how a bound cover entity moves their geometry. Sliding
+// curtain panels use left/right/pair; roller and slatted designs use their own mode.
+export const COVER_BINDING_MODES = { curtain: ['pair', 'left', 'right'], roller: ['roller'], slats: ['slats'] };
+export const coverBinding = model => (COVER_BINDING_MODES[model?.cover_binding] ? model.cover_binding : supportsCurtain(model) ? 'curtain' : null);
+export const coverBindingModes = model => COVER_BINDING_MODES[coverBinding(model)] || [];
+export const defaultCoverBindingMode = model => coverBindingModes(model)[0] || null;
 export const supportsFurniturePattern = model => !!model?.parts.some(part => part.shape === 'box' && ['top', 'front'].includes(part.pattern_face));
 
 export function validateFurnitureAppearance(item) {
@@ -553,12 +559,16 @@ export function buildFurnitureAsset(item) {
     materials[material] = linearColor(color, opacity);
     const fabric = supportsCurtain(model) && ['body', 'accent'].includes(part.material);
     const tags = fabric ? { curtain_fabric: true, curtain_panel: part.center[0] < 0 ? 'left' : 'right' } : {};
+    // A blind's fabric, hem bar and slats move independently of its frame.
+    if (part.cover_role === 'fabric') tags.blind_fabric = true;
+    if (part.cover_role === 'hem') tags.blind_hem = true;
+    if (part.cover_role === 'slat') tags.blind_slat = true;
     if (part.fan_rotor === true && model.device_animation?.rotor) tags.fan_rotor = true;
     const mesh = { name: 'part_' + index, ...primitive(part, !!(pattern && part.pattern_face)), surface_finish: part.surface_finish || 'painted', material_family: part.surface_finish || 'painted', material, kind: 'inventory', ...tags };
     if (pattern && part.pattern_face) {
       const [background, accent] = patternSurface(part, pattern);
       appendMesh(mesh, background);
-      if (fabric) curtainPatterns.push({ name: 'pattern_' + index, ...accent, kind: 'inventory', ...tags });
+      if (fabric || part.cover_role === 'fabric') curtainPatterns.push({ name: 'pattern_' + index, ...accent, kind: 'inventory', ...tags });
       else appendMesh(patternedMesh, accent);
     }
     return mesh;

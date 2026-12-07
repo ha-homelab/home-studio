@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { blankProject, outlineRoom, validateProject } from '../planner/model.js';
-import { buildFurnitureAsset } from '../planner/furniture.js';
+import { buildFurnitureAsset, getCatalogModel } from '../planner/furniture.js';
 
 const fixture = blankProject(); fixture.id = 'curtain_fixture'; fixture.title = 'Fictional curtain study';
 const floor = fixture.floors[0];
@@ -22,6 +22,21 @@ if (process.argv.includes('--fixture')) {
   invalid(f => { f.items[0].entity_id = 'light.fixture'; });
   invalid(f => { f.openings[0].type = 'door'; f.openings[0].sill_m = 0; });
   invalid(f => { f.items[0].model_id = 'armchair'; });
+  // Blinds and shutters bind through the same field but only accept their own movement.
+  const blind = (model_id, mode) => {
+    const copy = structuredClone(fixture), item = copy.floors[0].items[0];
+    item.model_id = model_id; item.dimensions_m = { ...getCatalogModel(model_id).dimensions_m };
+    item.curtain = { opening_id: 'window', mode };
+    return copy;
+  };
+  for (const [model_id, mode] of [['roller_blind', 'roller'], ['venetian_blind', 'slats'], ['louvered_shutter', 'slats']]) validateProject(blind(model_id, mode));
+  for (const [model_id, mode] of [['roller_blind', 'slats'], ['venetian_blind', 'roller'], ['louvered_shutter', 'pair'], ['curtain_pair_open', 'roller'], ['armchair', 'roller']]) {
+    assert.throws(() => validateProject(blind(model_id, mode)), `${model_id} rejects ${mode}`);
+  }
+  for (const patch of [copy => { copy.floors[0].items[0].entity_id = 'light.fixture'; }, copy => { copy.floors[0].items[0].curtain.opening_id = 'missing'; }]) {
+    const copy = blind('venetian_blind', 'slats'); patch(copy);
+    assert.throws(() => validateProject(copy), 'Blind bindings keep the cover and window rules');
+  }
   const unlinked = structuredClone(fixture); unlinked.floors[0].items[0].entity_id = ''; validateProject(unlinked);
   const legacy = structuredClone(fixture); delete legacy.floors[0].items[0].curtain; validateProject(legacy);
 
@@ -68,5 +83,62 @@ if (process.argv.includes('--fixture')) {
     updateCurtainFabric(object, rotated, { openings: ['window'], mode }, 0, verticalWindow, rotated);
     assert.deepEqual(coordinates(), states[0], 'A rotated wall uses metric window endpoints and the authored curtain orientation');
   }
-  console.log('Curtain authoring passed: explicit binding validation, decorative compatibility, fabric/pattern tags, single and paired open/half/closed geometry, fixed rails, remembered state, and no drift.');
+  // Window coverings deform from the authored rest geometry alone, so the same
+  // reported position always produces the same mesh and the endpoints are exact.
+  const blindObject = item => {
+    const asset = buildFurnitureAsset(item), object = new THREE.Group();
+    for (const part of asset.meshes) {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(part.vertices.flat(), 3));
+      geometry.setIndex(part.indices);
+      const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+      mesh.userData.blindFabric = part.blind_fabric === true;
+      mesh.userData.blindHem = part.blind_hem === true;
+      mesh.userData.blindSlat = part.blind_slat === true;
+      object.add(mesh);
+    }
+    return { asset, object };
+  };
+  const blindItem = (model_id, mode) => ({ ...structuredClone(fixture.floors[0].items[0]), model_id,
+    entity_id: 'cover.fixture', dimensions_m: { ...getCatalogModel(model_id).dimensions_m }, curtain: { opening_id: 'window', mode } });
+  const verticalExtent = mesh => {
+    const values = [...mesh.geometry.attributes.position.array].filter((_, index) => index % 3 === 1);
+    return [Math.min(...values), Math.max(...values)];
+  };
+  {
+    const item = blindItem('roller_blind', 'roller'), { asset, object } = blindObject(item);
+    assert(asset.meshes.some(mesh => mesh.blind_fabric), 'Roller fabric is tagged for movement');
+    assert(asset.meshes.some(mesh => mesh.blind_hem), 'Roller hem bar is tagged for movement');
+    const fabric = object.children.find(mesh => mesh.userData.blindFabric), hem = object.children.find(mesh => mesh.userData.blindHem);
+    const fixed = object.children.filter(mesh => !mesh.userData.blindFabric && !mesh.userData.blindHem);
+    const fixedBefore = fixed.map(mesh => [...mesh.geometry.attributes.position.array]);
+    const apply = position => updateCurtainFabric(object, item, { openings: ['window'], mode: 'roller' }, position, opening, item);
+    apply(0); const closed = verticalExtent(fabric);
+    apply(50); const half = verticalExtent(fabric);
+    apply(100); const open = verticalExtent(fabric), hemOpen = verticalExtent(hem);
+    apply(0);
+    assert.deepEqual(verticalExtent(fabric), closed, 'Repeated roller updates use rest vertices without drift');
+    assert(Math.abs(half[0] - (closed[0] + open[0]) / 2) < 1e-6, 'Half open sits midway between lowered and rolled up');
+    assert(open[0] > closed[0] + .5, 'Rolling up lifts the entire fabric off the sill');
+    assert(Math.abs(hemOpen[1] - open[0]) < .02, 'The hem bar follows the fabric bottom edge');
+    assert.deepEqual(fixed.map(mesh => [...mesh.geometry.attributes.position.array]), fixedBefore, 'Headrail and chain stay fixed');
+    assert.equal(updateCurtainFabric(object, item, { openings: ['window'], mode: 'roller' }, null, opening, item), null);
+    assert.deepEqual(verticalExtent(fabric), closed, 'Unknown blind state does not invent a position');
+  }
+  for (const model_id of ['venetian_blind', 'louvered_shutter']) {
+    const item = blindItem(model_id, 'slats'), { asset, object } = blindObject(item);
+    const slats = object.children.filter(mesh => mesh.userData.blindSlat);
+    assert(slats.length >= 6, `${model_id} exposes individually moving slats`);
+    const frame = object.children.filter(mesh => !mesh.userData.blindSlat), frameBefore = frame.map(mesh => [...mesh.geometry.attributes.position.array]);
+    const describe = () => slats.map(mesh => { const [bottom, top] = verticalExtent(mesh); return { height: top - bottom, center: (top + bottom) / 2 }; });
+    const apply = position => updateCurtainFabric(object, item, { openings: ['window'], mode: 'slats' }, position, opening, item);
+    apply(0); const closed = describe();
+    apply(100); const open = describe();
+    apply(0);
+    assert.deepEqual(describe(), closed, 'Repeated slat updates use rest vertices without drift');
+    assert(closed.every((slat, index) => slat.height > open[index].height), 'Closed louvres tilt away from flat');
+    assert(open.every((slat, index) => slat.center > closed[index].center), 'Opening gathers slats toward the headrail');
+    assert.deepEqual(frame.map(mesh => [...mesh.geometry.attributes.position.array]), frameBefore, 'The blind or shutter frame stays fixed');
+  }
+  console.log('Curtain authoring passed: explicit binding validation, decorative compatibility, fabric/pattern tags, single and paired open/half/closed geometry, fixed rails, remembered state, and no drift; roller blinds retract their fabric and hem, louvred coverings tilt and gather, and their frames stay fixed.');
 }

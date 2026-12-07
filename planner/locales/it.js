@@ -219,6 +219,8 @@ export default {
   "model.curtain_pair_open": "Coppia di tende aperte con fermatenda",
   "model.curtain_pair_closed": "Coppia di tende completamente chiuse",
   "model.roller_blind": "Tenda a rullo parzialmente abbassata",
+  "model.venetian_blind": "Venetian blind with tilted slats",
+  "model.louvered_shutter": "Louvered window shutter",
   "model.coat_tree": "Appendiabiti ramificato",
   "model.shoe_storage_bench": "Panca portascarpe con cuscino",
   "model.folding_room_screen": "Paravento in tessuto a tre pannelli",
