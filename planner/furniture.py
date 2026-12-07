@@ -11,8 +11,23 @@ PATTERNS = [{'id': name, 'label': name.capitalize()}
             for name in ('none', 'stripes', 'checks', 'diamonds', 'dots', 'herringbone', 'chevrons')]
 
 
+COVER_BINDING_MODES = {'curtain': ('pair', 'left', 'right'), 'roller': ('roller',), 'slats': ('slats',)}
+
+
 def supports_curtain(model):
     return bool(model and model['id'] in ('curtain_pair_open', 'curtain_pair_closed'))
+
+
+def cover_binding(model):
+    """How a bound cover entity moves this catalog model, or None when decorative."""
+    declared = model.get('cover_binding') if model else None
+    if declared in COVER_BINDING_MODES:
+        return declared
+    return 'curtain' if supports_curtain(model) else None
+
+
+def cover_binding_modes(model):
+    return COVER_BINDING_MODES.get(cover_binding(model), ())
 
 
 def supports_furniture_pattern(model):
@@ -724,13 +739,17 @@ def build_furniture_asset(item):
         materials[material] = linear_color(color, opacity)
         fabric = supports_curtain(model) and part['material'] in ('body', 'accent')
         tags = {'curtain_fabric': True, 'curtain_panel': 'left' if part['center'][0] < 0 else 'right'} if fabric else {}
+        # A blind's fabric, hem bar and slats move independently of its frame.
+        cover_role = part.get('cover_role')
+        if cover_role in ('fabric', 'hem', 'slat'):
+            tags['blind_' + cover_role] = True
         if part.get('fan_rotor') is True and model.get('device_animation', {}).get('rotor'):
             tags['fan_rotor'] = True
         mesh = {'name': 'part_' + str(index), **primitive(part, bool(pattern and part.get('pattern_face'))), 'material': material, 'kind': 'inventory', **tags}
         if pattern and part.get('pattern_face'):
             background, accent = pattern_surface(part, pattern)
             append_mesh(mesh, background)
-            if fabric:
+            if fabric or cover_role == 'fabric':
                 curtain_patterns.append({'name': 'pattern_' + str(index), **accent, 'kind': 'inventory', **tags})
             else:
                 append_mesh(patterned_mesh, accent)

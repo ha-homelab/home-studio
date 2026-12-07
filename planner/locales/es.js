@@ -219,6 +219,8 @@ export default {
   "model.curtain_pair_open": "Par de cortinas abiertas con alzapaños",
   "model.curtain_pair_closed": "Par de cortinas completamente cerradas",
   "model.roller_blind": "Estor enrollable parcialmente bajado",
+  "model.venetian_blind": "Venetian blind with tilted slats",
+  "model.louvered_shutter": "Louvered window shutter",
   "model.coat_tree": "Perchero de pie ramificado",
   "model.shoe_storage_bench": "Banco zapatero con cojín",
   "model.folding_room_screen": "Biombo de tela de tres paneles",

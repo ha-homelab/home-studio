@@ -219,6 +219,8 @@ export default {
   "model.curtain_pair_open": "Para rozsuniętych zasłon z upięciami",
   "model.curtain_pair_closed": "Para całkowicie zasuniętych zasłon",
   "model.roller_blind": "Częściowo opuszczona roleta",
+  "model.venetian_blind": "Venetian blind with tilted slats",
+  "model.louvered_shutter": "Louvered window shutter",
   "model.coat_tree": "Rozgałęziony wieszak stojący",
   "model.shoe_storage_bench": "Ławka na buty z poduszką",
   "model.folding_room_screen": "Trzyczęściowy parawan z tkaniny",

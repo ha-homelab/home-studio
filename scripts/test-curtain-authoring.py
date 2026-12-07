@@ -13,7 +13,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from planner.project import make_floor, validate_project
-from planner.furniture import build_furniture_asset
+from planner.furniture import build_furniture_asset, MODELS
 
 spec = importlib.util.spec_from_file_location("curtain_native_support", ROOT / "scripts/test-ha-native.py")
 support = importlib.util.module_from_spec(spec)
@@ -102,6 +102,39 @@ class CurtainTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(all(mesh.get("curtain_fabric") for mesh in asset["meshes"] if mesh["name"].startswith("pattern")))
         del floor["items"][0]["curtain"]
         self.assertEqual(make_floor(project, floor, None)[0]["cover_windows"], {})
+
+    def test_window_coverings_compile_and_reject_wrong_movement(self):
+        for model_id, mode in (("roller_blind", "roller"), ("venetian_blind", "slats"), ("louvered_shutter", "slats")):
+            project = fixture()
+            item = project["floors"][0]["items"][0]
+            item.update(model_id=model_id, curtain={"opening_id": "window", "mode": mode},
+                        dimensions_m=dict(MODELS[model_id]["dimensions_m"]))
+            validate_project(project)
+            data, _ = make_floor(project, project["floors"][0], None)
+            self.assertEqual(data["cover_windows"], {item["id"]: {"openings": ["window"], "mode": mode}})
+            tags = {key for mesh in build_furniture_asset(item)["meshes"] for key in mesh if key.startswith("blind_")}
+            self.assertTrue(tags, model_id)
+        for model_id, mode in (("roller_blind", "slats"), ("venetian_blind", "roller"),
+                               ("louvered_shutter", "pair"), ("curtain_pair_open", "roller"), ("armchair", "roller")):
+            project = fixture()
+            project["floors"][0]["items"][0].update(model_id=model_id,
+                                                          curtain={"opening_id": "window", "mode": mode})
+            with self.subTest(model=model_id, mode=mode), self.assertRaises(ValueError):
+                validate_project(project)
+
+    def test_blind_bindings_require_the_blind_runtime(self):
+        def page(*fragments):
+            return "".join("<script>" + fragment + "</script>" for fragment in fragments)
+        curtain = page("curtainFabric:part.curtain_fabric===true", "curtainPanel:part.curtain_panel",
+                       "child.userData.curtainPanel=batch.curtainPanel", "functionupdateCatalogCurtainFabric(",
+                       "if(spec.mode)returnupdateCatalogCurtainFabric(")
+        floor = {"items": [{"curtain": {"opening_id": "window", "mode": "roller"}}]}
+        with self.assertRaises(generated.NativeError) as error:
+            generated._check_curtain_runtime(curtain, floor)
+        self.assertEqual(error.exception.code, "unsupported_curtain_runtime")
+        generated._check_curtain_runtime(curtain + page("blindFabric:part.blind_fabric===true", "functionupdateBlindFabric("), floor)
+        # Sliding curtains keep their existing requirement and do not demand blind code.
+        generated._check_curtain_runtime(curtain, {"items": [{"curtain": {"opening_id": "window", "mode": "pair"}}]})
 
     def test_rejects_malformed_or_missing_bindings(self):
         for value in (None, {}, {"opening_id": "window", "mode": "bad"}, {"opening_id": "missing", "mode": "pair"},

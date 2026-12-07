@@ -47,7 +47,7 @@ def vertical_hits(meshes, x, z):
 
 class AuthoredProfiles(unittest.TestCase):
     def test_every_stock_part_has_closed_oriented_refined_geometry(self):
-        self.assertEqual(len(CATALOG['models']),216)
+        self.assertEqual(len(CATALOG['models']),218)
         for model in CATALOG['models']:
             for index,part in enumerate(model['parts']):
                 with self.subTest(model=model['id'],part=index):

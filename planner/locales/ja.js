@@ -516,6 +516,8 @@ export default {
   "model.curtain_pair_open": "タッセルで留めた開いた両開きカーテン",
   "model.curtain_pair_closed": "完全に閉じた両開きカーテン",
   "model.roller_blind": "途中まで下げたロールスクリーン",
+  "model.venetian_blind": "Venetian blind with tilted slats",
+  "model.louvered_shutter": "Louvered window shutter",
   "model.coat_tree": "枝分かれしたコートハンガー",
   "model.shoe_storage_bench": "クッション付き靴収納ベンチ",
   "model.folding_room_screen": "布張り3連パーティション",

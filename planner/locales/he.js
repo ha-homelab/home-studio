@@ -515,6 +515,8 @@ export default {
   "model.curtain_pair_open": "זוג וילונות פתוחים עם חבקים",
   "model.curtain_pair_closed": "זוג וילונות סגורים לגמרי",
   "model.roller_blind": "וילון גלילה מונמך חלקית",
+  "model.venetian_blind": "Venetian blind with tilted slats",
+  "model.louvered_shutter": "Louvered window shutter",
   "model.coat_tree": "מתלה מעילים מסועף",
   "model.shoe_storage_bench": "ספסל אחסון נעליים עם כרית",
   "model.folding_room_screen": "מחיצת בד מתקפלת בשלושה חלקים",

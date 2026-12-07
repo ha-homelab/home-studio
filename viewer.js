@@ -537,7 +537,7 @@ for(const batch of batches){
   }
   const material=batch.material,geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));geo.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3));geo.setIndex(batch.indices);if(batch.mapped)geo.setAttribute('uv',new THREE.Float32BufferAttribute(batch.uv,2));
   const col=model.materials[material],mat=createSceneMaterial({color:new THREE.Color(...col.slice(0,3)),roughness:.8,transparent:col[3]<1,opacity:col[3],depthWrite:col[3]===1,side:THREE.DoubleSide},undefined,material,batch.surfaceFinish);applyMaterialPBR(THREE,mat,batch.mapped);
-  const child=new THREE.Mesh(geo,mat);child.castShadow=col[3]===1;child.receiveShadow=true;child.userData.curtainFabric=!!model.cover_windows?.[it.id] && (batch.curtainFabric||/curtain|safety_mesh/.test(material));child.userData.curtainPanel=batch.curtainPanel;
+  const child=new THREE.Mesh(geo,mat);child.castShadow=col[3]===1;child.receiveShadow=true;child.userData.curtainFabric=!!model.cover_windows?.[it.id] && (batch.curtainFabric||/curtain|safety_mesh/.test(material));child.userData.curtainPanel=batch.curtainPanel;child.userData.blindFabric=batch.blindFabric===true;child.userData.blindHem=batch.blindHem===true;child.userData.blindSlat=batch.blindSlat===true;
   (batch.fanRotor?rotor:o).add(child);
 }
 if(tvEntities[it.id]&&it.entity_id===tvEntities[it.id]){const screen=new THREE.Mesh(new THREE.PlaneGeometry(.968,.948),new THREE.MeshBasicMaterial({toneMapped:false}));screen.position.set(0,.515,.393);screen.visible=false;o.userData.screen=screen;o.add(screen)}

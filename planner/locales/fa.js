@@ -516,6 +516,8 @@ export default {
   "model.curtain_pair_open": "جفت پردهٔ باز با بند جمع‌کننده",
   "model.curtain_pair_closed": "جفت پردهٔ کاملاً بسته",
   "model.roller_blind": "پردهٔ رولی نیمه‌پایین",
+  "model.venetian_blind": "Venetian blind with tilted slats",
+  "model.louvered_shutter": "Louvered window shutter",
   "model.coat_tree": "چوب‌لباسی ایستادهٔ شاخه‌دار",
   "model.shoe_storage_bench": "نیمکت جاکفشی با نشیمن نرم",
   "model.folding_room_screen": "پاراوان پارچه‌ای سه‌لتی",

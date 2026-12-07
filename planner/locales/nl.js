@@ -219,6 +219,8 @@ export default {
   "model.curtain_pair_open": "Open gordijnpaar met embrasses",
   "model.curtain_pair_closed": "Volledig gesloten gordijnpaar",
   "model.roller_blind": "Gedeeltelijk neergelaten rolgordijn",
+  "model.venetian_blind": "Venetian blind with tilted slats",
+  "model.louvered_shutter": "Louvered window shutter",
   "model.coat_tree": "Vertakte kapstok",
   "model.shoe_storage_bench": "Schoenenbank met kussen",
   "model.folding_room_screen": "Driedelig stoffen kamerscherm",

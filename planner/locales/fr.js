@@ -219,6 +219,8 @@ export default {
   "model.curtain_pair_open": "Paire de rideaux ouverts avec embrasses",
   "model.curtain_pair_closed": "Paire de rideaux entièrement fermés",
   "model.roller_blind": "Store enrouleur partiellement baissé",
+  "model.venetian_blind": "Venetian blind with tilted slats",
+  "model.louvered_shutter": "Louvered window shutter",
   "model.coat_tree": "Portemanteau à branches",
   "model.shoe_storage_bench": "Banc à chaussures avec coussin",
   "model.folding_room_screen": "Paravent en tissu à trois panneaux",

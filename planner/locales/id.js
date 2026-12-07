@@ -516,6 +516,8 @@ export default {
   "model.curtain_pair_open": "Sepasang tirai terbuka dengan pengikat",
   "model.curtain_pair_closed": "Sepasang tirai tertutup penuh",
   "model.roller_blind": "Tirai gulung diturunkan sebagian",
+  "model.venetian_blind": "Venetian blind with tilted slats",
+  "model.louvered_shutter": "Louvered window shutter",
   "model.coat_tree": "Gantungan mantel bercabang",
   "model.shoe_storage_bench": "Bangku penyimpanan sepatu berbantalan",
   "model.folding_room_screen": "Penyekat ruangan kain tiga panel",

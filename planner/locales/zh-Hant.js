@@ -516,6 +516,8 @@ export default {
   "model.curtain_pair_open": "帶綁帶的展開雙幅窗簾",
   "model.curtain_pair_closed": "完全閉合的雙幅窗簾",
   "model.roller_blind": "部分放下的捲簾",
+  "model.venetian_blind": "Venetian blind with tilted slats",
+  "model.louvered_shutter": "Louvered window shutter",
   "model.coat_tree": "樹枝形衣帽架",
   "model.shoe_storage_bench": "帶軟墊的鞋櫃長凳",
   "model.folding_room_screen": "三扇布藝屏風",

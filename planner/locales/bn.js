@@ -515,6 +515,8 @@ export default {
   "model.curtain_pair_open": "বাঁধনসহ খোলা জোড়া পর্দা",
   "model.curtain_pair_closed": "সম্পূর্ণ বন্ধ জোড়া পর্দা",
   "model.roller_blind": "আংশিক নামানো রোলার ব্লাইন্ড",
+  "model.venetian_blind": "Venetian blind with tilted slats",
+  "model.louvered_shutter": "Louvered window shutter",
   "model.coat_tree": "শাখাযুক্ত কোট স্ট্যান্ড",
   "model.shoe_storage_bench": "কুশনসহ জুতা রাখার বেঞ্চ",
   "model.folding_room_screen": "তিন প্যানেলের কাপড়ের ঘর-বিভাজক",

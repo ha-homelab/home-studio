@@ -516,6 +516,8 @@ export default {
   "model.curtain_pair_open": "끈으로 묶어 연 커튼 한 쌍",
   "model.curtain_pair_closed": "완전히 닫힌 커튼 한 쌍",
   "model.roller_blind": "일부 내려진 롤 블라인드",
+  "model.venetian_blind": "Venetian blind with tilted slats",
+  "model.louvered_shutter": "Louvered window shutter",
   "model.coat_tree": "나뭇가지형 옷걸이",
   "model.shoe_storage_bench": "쿠션이 있는 신발 수납 벤치",
   "model.folding_room_screen": "3단 패브릭 칸막이",
