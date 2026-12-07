@@ -58,6 +58,10 @@ function updateCatalogCurtainFabric(object,spec,position,lo,hi){
 // Mounted blinds and louvered coverings follow the same reported position as
 // sliding curtains. Vertices are deformed from their authored rest positions,
 // so repeated reports never accumulate drift and 0/100 are exact endpoints.
+// A fully raised roller keeps a roll at the headrail instead of collapsing its
+// fabric (and hem bar) into a zero-height plane, and gathered slats keep a gap
+// wider than their own projected thickness so they cannot intersect.
+const BLIND_ROLL=.07,BLIND_SLAT_GAP=1.05;
 function updateBlindFabric(object, item, position) {
   if(!object||!Number.isFinite(position)||position<0||position>100)return null;
   const moving=object.children.filter(mesh=>mesh.isMesh&&(mesh.userData.blindFabric||mesh.userData.blindHem||mesh.userData.blindSlat));
@@ -65,36 +69,54 @@ function updateBlindFabric(object, item, position) {
   const dimensions=item?.dimensions_m||{},height=dimensions.height>0?dimensions.height:1,depth=dimensions.depth>0?dimensions.depth:1;
   const rest=mesh=>mesh.userData.blindRest??=mesh.geometry.attributes.position.array.slice();
   const bounds=mesh=>{const source=rest(mesh),lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity];for(let i=0;i<source.length;i+=3)for(let a=0;a<3;a++){lo[a]=Math.min(lo[a],source[i+a]);hi[a]=Math.max(hi[a],source[i+a]);}return [lo,hi];};
-  const fabric=moving.filter(mesh=>mesh.userData.blindFabric),slats=moving.filter(mesh=>mesh.userData.blindSlat),hem=moving.filter(mesh=>mesh.userData.blindHem);
-  const head=fabric.length?fabric:slats;
-  if(!head.length)return null;
-  const top=Math.max(...head.map(mesh=>bounds(mesh)[1][1]));
-  if(!Number.isFinite(top))return null;
-  const openness=position/100,angle=(1-openness)*Math.PI*.44,cos=Math.cos(angle),sin=Math.sin(angle);
   const finish=mesh=>{const attribute=mesh.geometry.attributes.position;attribute.needsUpdate=true;mesh.geometry.computeBoundingBox();mesh.geometry.computeBoundingSphere();mesh.geometry.computeVertexNormals();};
+  const fabric=moving.filter(mesh=>mesh.userData.blindFabric),slats=moving.filter(mesh=>mesh.userData.blindSlat),hem=moving.filter(mesh=>mesh.userData.blindHem);
+  const openness=position/100;
   let anchor=null;
-  // Roller fabric and its hem bar retract from the sill toward the headrail.
-  for(const mesh of fabric){
-    const source=rest(mesh),attribute=mesh.geometry.attributes.position,working=attribute.array;
-    for(let i=0;i<source.length;i+=3){working[i]=source[i];working[i+1]=top-(top-source[i+1])*(1-openness);working[i+2]=source[i+2];}
-    finish(mesh);anchor=mesh.geometry.boundingBox.getCenter(new THREE.Vector3());
-  }
-  // Slats tilt about their own axis and gather toward the headrail as they open.
-  for(const mesh of slats){
-    const source=rest(mesh),attribute=mesh.geometry.attributes.position,working=attribute.array,[lo,hi]=bounds(mesh);
-    const cy=(lo[1]+hi[1])/2,cz=(lo[2]+hi[2])/2,lift=openness*(top-cy)*.88;
-    for(let i=0;i<source.length;i+=3){
-      const dy=(source[i+1]-cy)*height,dz=(source[i+2]-cz)*depth;
-      working[i]=source[i];working[i+1]=cy+(dy*cos-dz*sin)/height+lift;working[i+2]=cz+(dy*sin+dz*cos)/depth;
+  // Roller fabric retracts toward the headrail and takes the hem bar with it;
+  // the remaining roll keeps its thickness, so 100% is a short panel, not a line.
+  if(fabric.length){
+    const top=Math.max(...fabric.map(mesh=>bounds(mesh)[1][1])),bottom=Math.min(...fabric.map(mesh=>bounds(mesh)[0][1])),span=top-bottom;
+    if(span>0){
+      const roll=Math.max(1-openness,BLIND_ROLL),shift=span*(1-roll);
+      for(const mesh of fabric){
+        const source=rest(mesh),working=mesh.geometry.attributes.position.array;
+        for(let i=0;i<source.length;i+=3){working[i]=source[i];working[i+1]=top-(top-source[i+1])*roll;working[i+2]=source[i+2];}
+        finish(mesh);anchor=mesh.geometry.boundingBox.getCenter(new THREE.Vector3());
+      }
+      for(const mesh of hem){
+        const source=rest(mesh),working=mesh.geometry.attributes.position.array;
+        for(let i=0;i<source.length;i+=3){working[i]=source[i];working[i+1]=source[i+1]+shift;working[i+2]=source[i+2];}
+        finish(mesh);anchor=mesh.geometry.boundingBox.getCenter(new THREE.Vector3());
+      }
     }
-    finish(mesh);anchor=mesh.geometry.boundingBox.getCenter(new THREE.Vector3());
   }
-  // A hem bar follows the roller fabric, or the lowest gathered slat.
-  for(const mesh of hem){
-    const source=rest(mesh),attribute=mesh.geometry.attributes.position,working=attribute.array,[lo,hi]=bounds(mesh);
-    const cy=(lo[1]+hi[1])/2,lift=slats.length?openness*(top-cy)*.88:0;
-    for(let i=0;i<source.length;i+=3){working[i]=source[i];working[i+1]=slats.length?source[i+1]+lift:top-(top-source[i+1])*(1-openness);working[i+2]=source[i+2];}
-    finish(mesh);anchor=mesh.geometry.boundingBox.getCenter(new THREE.Vector3());
+  // Slats tilt about their own axis and gather under the headrail on a pitch that
+  // follows their current projected height, so a raised blind stays a stack.
+  if(slats.length){
+    const order=slats.map(mesh=>{const [lo,hi]=bounds(mesh);return {mesh,center:(lo[1]+hi[1])/2,thickness:hi[1]-lo[1],depth:(hi[2]-lo[2])*depth/height};})
+      .sort((a,b)=>b.center-a.center);
+    const top=order[0].center+order[0].thickness/2,angle=(1-openness)*Math.PI*.44,cos=Math.cos(angle),sin=Math.sin(angle);
+    const projected=Math.max(...order.map(slat=>Math.abs(slat.thickness*cos)+Math.abs(slat.depth*sin)));
+    const pitch=Math.max(projected*BLIND_SLAT_GAP,order[0].thickness*BLIND_SLAT_GAP);
+    let target=top-order[0].thickness/2;
+    for(const slat of order){
+      const source=rest(slat.mesh),working=slat.mesh.geometry.attributes.position.array,[lo,hi]=bounds(slat.mesh);
+      const cy=(lo[1]+hi[1])/2,cz=(lo[2]+hi[2])/2,shift=openness*(target-cy);
+      for(let i=0;i<source.length;i+=3){
+        const dy=(source[i+1]-cy)*height,dz=(source[i+2]-cz)*depth;
+        working[i]=source[i];working[i+1]=cy+(dy*cos-dz*sin)/height+shift;working[i+2]=cz+(dy*sin+dz*cos)/depth;
+      }
+      finish(slat.mesh);anchor=slat.mesh.geometry.boundingBox.getCenter(new THREE.Vector3());
+      target-=pitch;
+    }
+    // The hem bar or bottom rail follows the lowest gathered slat.
+    const last=order[order.length-1],restBottom=last.center-last.thickness/2,targetBottom=top-order[0].thickness/2-(order.length-1)*pitch-last.thickness/2,shift=openness*(targetBottom-restBottom);
+    for(const mesh of hem){
+      const source=rest(mesh),working=mesh.geometry.attributes.position.array;
+      for(let i=0;i<source.length;i+=3){working[i]=source[i];working[i+1]=source[i+1]+shift;working[i+2]=source[i+2];}
+      finish(mesh);anchor=mesh.geometry.boundingBox.getCenter(new THREE.Vector3());
+    }
   }
   if(anchor){object.updateMatrixWorld(true);return object.localToWorld(anchor);}
   return null;
