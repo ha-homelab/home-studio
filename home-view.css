@@ -55,7 +55,8 @@
 :is(#curtainDialog,#moduleDialog) button:disabled{opacity:.4;cursor:default}
 :is(#curtainDialog,#moduleDialog) .curtain-dismiss{position:absolute;right:12px;top:12px;padding:4px 10px}
 .curtain-actions{display:flex;gap:8px;margin:15px 0}.curtain-actions button{flex:1}
-#curtainPosition{display:block;width:100%;margin:16px 0}#curtainPercent{float:right}
+#curtainPosition,#curtainTilt{display:block;width:100%;margin:16px 0}#curtainPercent,#curtainTiltPercent{float:right}
+#curtainTiltControls{margin-top:15px}
 #curtainStatus{color:#b8c8cd;min-height:2.5em}#curtainPower{width:100%}#curtainError{color:#ffbcaa}
 
 #curtainAccuracy{color:#ffd19b;font-size:14px}#curtainRecovery{margin-top:16px;font-size:14px;line-height:1.45;color:inherit}#curtainRecovery summary{cursor:pointer;color:#d3e5e8}#curtainRecovery label{display:flex;align-items:flex-start;gap:8px}#curtainChecked{width:auto;flex:none;margin:4px 0}#curtainRecovery ol{padding-left:22px}#curtainRecordCheck{margin-top:10px}:is(#curtainDialog,#moduleDialog){max-height:85dvh;overflow-y:auto}
