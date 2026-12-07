@@ -107,7 +107,7 @@ REPO_FILES = (
               'scripts/build-example-modules.py', 'scripts/test-draft-storage.mjs', 'scripts/test-planner-editing.cjs', 'scripts/test-planner-precision.cjs', 'scripts/test-planner-split-view.cjs', 'scripts/test-onboarding.mjs', 'scripts/test-onboarding-browser.cjs',
               'scripts/test-floor-navigator.cjs', 'scripts/test-planner-navigation.cjs', 'scripts/test-floor-navigation.cjs',
               'scripts/test-i18n.mjs', 'scripts/test-i18n-browser.cjs', 'scripts/test-validation-i18n.mjs',
-              'scripts/test-help-i18n.cjs', 'scripts/test-panel-language.cjs', 'scripts/test-viewer-i18n.cjs', 'scripts/test-lock-control.cjs',
+              'scripts/test-help-i18n.cjs', 'scripts/test-panel-language.cjs', 'scripts/test-panel-cover-state.cjs', 'scripts/test-viewer-i18n.cjs', 'scripts/test-lock-control.cjs',
               'viewer-i18n.js', 'viewer_locales.py', 'viewer-locales/index.json', 'scripts/test-viewer-locales.py',
               *(f'viewer-locales/{code}.json' for code in LOCALE_CODES),
               'README.md', 'LICENSE', 'CONTRIBUTING.md', 'SECURITY.md',
