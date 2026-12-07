@@ -67,15 +67,24 @@ function updateCatalogCurtainFabric(object,spec,position,lo,hi){
 // wider than their own projected thickness so they cannot intersect.
 const BLIND_ROLL=.07,BLIND_SLAT_GAP=1.05;
 function updateBlindFabric(object, item, position, tilt) {
-  if(!object||!Number.isFinite(position)||position<0||position>100)return null;
+  if(!object)return null;
   const moving=object.children.filter(mesh=>mesh.isMesh&&(mesh.userData.blindFabric||mesh.userData.blindHem||mesh.userData.blindSlat));
   if(!moving.length)return null;
+  const reported=value=>Number.isFinite(value)&&value>=0&&value<=100;
+  const fabric=moving.filter(mesh=>mesh.userData.blindFabric),slats=moving.filter(mesh=>mesh.userData.blindSlat),hem=moving.filter(mesh=>mesh.userData.blindHem);
+  // A louvered cover can report a tilt while its position stays unknown. The
+  // slats then follow that tilt over the drop already drawn (or the authored
+  // rest, which is fully lowered), so the angle is never withheld. A roller has
+  // no slats and is never given an invented drop from a tilt alone.
+  let drop=null;
+  if(reported(position)){object.userData.blindPosition=position;drop=position;}
+  else if(slats.length&&reported(tilt))drop=reported(object.userData.blindPosition)?object.userData.blindPosition:0;
+  if(drop===null)return null;
   const dimensions=item?.dimensions_m||{},height=dimensions.height>0?dimensions.height:1,depth=dimensions.depth>0?dimensions.depth:1;
   const rest=mesh=>mesh.userData.blindRest??=mesh.geometry.attributes.position.array.slice();
   const bounds=mesh=>{const source=rest(mesh),lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity];for(let i=0;i<source.length;i+=3)for(let a=0;a<3;a++){lo[a]=Math.min(lo[a],source[i+a]);hi[a]=Math.max(hi[a],source[i+a]);}return [lo,hi];};
   const finish=mesh=>{const attribute=mesh.geometry.attributes.position;attribute.needsUpdate=true;mesh.geometry.computeBoundingBox();mesh.geometry.computeBoundingSphere();mesh.geometry.computeVertexNormals();};
-  const fabric=moving.filter(mesh=>mesh.userData.blindFabric),slats=moving.filter(mesh=>mesh.userData.blindSlat),hem=moving.filter(mesh=>mesh.userData.blindHem);
-  const openness=position/100;
+  const openness=drop/100;
   let anchor=null;
   // Roller fabric retracts toward the headrail and takes the hem bar with it;
   // the remaining roll keeps its thickness, so 100% is a short panel, not a line.
@@ -132,8 +141,9 @@ function updateBlindFabric(object, item, position, tilt) {
 
 // Deform fabric only. Rails remain fixed, even when the user has moved/rotated an object.
 function updateCurtainFabric(object, item, spec, position, openings, original, tilt) {
-  if(!object||!spec||!Number.isFinite(position)||position<0||position>100)return null;
+  if(!object||!spec)return null;
   if(spec.mode==='roller'||spec.mode==='slats')return updateBlindFabric(object,item,position,tilt);
+  if(!Number.isFinite(position)||position<0||position>100)return null;
   const reference=original||item,angle=reference.rotation_deg*Math.PI/180;
   const xs=openings.filter(o=>spec.openings.includes(o.id)).flatMap(o=>{
     const [x0,z0,x1,z1]=o.rect;
