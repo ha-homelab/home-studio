@@ -113,13 +113,17 @@ if (process.argv.includes('--fixture')) {
     const fixed = object.children.filter(mesh => !mesh.userData.blindFabric && !mesh.userData.blindHem);
     const fixedBefore = fixed.map(mesh => [...mesh.geometry.attributes.position.array]);
     const apply = position => updateCurtainFabric(object, item, { openings: ['window'], mode: 'roller' }, position, opening, item);
-    apply(0); const closed = verticalExtent(fabric);
+    apply(0); const closed = verticalExtent(fabric), hemClosed = verticalExtent(hem);
     apply(50); const half = verticalExtent(fabric);
     apply(100); const open = verticalExtent(fabric), hemOpen = verticalExtent(hem);
     apply(0);
     assert.deepEqual(verticalExtent(fabric), closed, 'Repeated roller updates use rest vertices without drift');
-    assert(Math.abs(half[0] - (closed[0] + open[0]) / 2) < 1e-6, 'Half open sits midway between lowered and rolled up');
+    const span = closed[1] - closed[0];
+    assert(Math.abs((half[1] - half[0]) - span / 2) < 1e-6, 'Half open shows half the drop');
     assert(open[0] > closed[0] + .5, 'Rolling up lifts the entire fabric off the sill');
+    // A fully raised roller keeps a visible roll; it must not collapse to a line.
+    assert(open[1] - open[0] > span * .05 && open[1] - open[0] < span * .1, 'A raised roller keeps its roll at the headrail');
+    assert(Math.abs((hemOpen[1] - hemOpen[0]) - (hemClosed[1] - hemClosed[0])) < 1e-6, 'The hem bar keeps its thickness while raised');
     assert(Math.abs(hemOpen[1] - open[0]) < .02, 'The hem bar follows the fabric bottom edge');
     assert.deepEqual(fixed.map(mesh => [...mesh.geometry.attributes.position.array]), fixedBefore, 'Headrail and chain stay fixed');
     assert.equal(updateCurtainFabric(object, item, { openings: ['window'], mode: 'roller' }, null, opening, item), null);
@@ -137,7 +141,12 @@ if (process.argv.includes('--fixture')) {
     apply(0);
     assert.deepEqual(describe(), closed, 'Repeated slat updates use rest vertices without drift');
     assert(closed.every((slat, index) => slat.height > open[index].height), 'Closed louvres tilt away from flat');
-    assert(open.every((slat, index) => slat.center > closed[index].center), 'Opening gathers slats toward the headrail');
+    assert(open.every((slat, index) => slat.center >= closed[index].center - 1e-9), 'Opening gathers slats toward the headrail without moving the top one down');
+    assert(open[open.length - 1].center > closed[closed.length - 1].center + .1, 'The bottom slat rises into the gathered stack');
+    assert(open.every(slat => slat.height > .005), 'Gathered slats keep their thickness');
+    const stacked = [...open].sort((a, b) => b.center - a.center);
+    for (let index = 1; index < stacked.length; index++)
+      assert(stacked[index].center + stacked[index].height / 2 <= stacked[index - 1].center - stacked[index - 1].height / 2 + 1e-9, 'Gathered slats stack without intersecting');
     assert.deepEqual(frame.map(mesh => [...mesh.geometry.attributes.position.array]), frameBefore, 'The blind or shutter frame stays fixed');
   }
   console.log('Curtain authoring passed: explicit binding validation, decorative compatibility, fabric/pattern tags, single and paired open/half/closed geometry, fixed rails, remembered state, and no drift; roller blinds retract their fabric and hem, louvred coverings tilt and gather, and their frames stay fixed.');
