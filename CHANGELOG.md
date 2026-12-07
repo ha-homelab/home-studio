@@ -21,7 +21,11 @@
   flat) while the position still controls the drop and the gathered stack, and
   the curtain dialog offers a Tilt slider that sends the tilt command. Without
   a reported tilt the louvres keep following the position, and a cover without
-  feature 128 never sees the control.
+  feature 128 never sees the control. A louvered cover that reports only a tilt
+  keeps following it while its position stays unknown: the slats turn over the
+  drop already drawn, or the authored rest, and the missing position is still
+  reported as unknown rather than as 0% open. A roller blind never invents a
+  drop from a tilt alone.
   Generated homes whose saved viewer lacks the blind pass are refused with the
   existing `unsupported_curtain_runtime` code instead of publishing a static
   covering.

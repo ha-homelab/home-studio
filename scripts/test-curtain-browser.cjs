@@ -181,6 +181,15 @@ async function exercise(engine, origin) {
     assert.deepEqual(await publish(50, true), half, 'Last known cover position uses the same geometry');
     assert.deepEqual(await publish(0), closed, 'State roundtrips have no deformation drift');
     assert.deepEqual(await page.evaluate(() => messages.filter(message => ['curtain_command', 'toggle', 'media_command'].includes(message.type))), []);
+    // A cover can report a tilt with no position at all. The louvres still turn
+    // over the drop already drawn, and the missing position stays unknown
+    // instead of being rendered as 0% open.
+    await page.evaluate(() => channel.postMessage({ type: 'states', connected: true, states: Object.fromEntries(['venetian', 'shutter'].map(id => [`cover.${id}`, { state: 'open', cover: { current_tilt_position: 100, supported_features: 143 } }])) }));
+    for (const id of ['venetian', 'shutter'])
+      await viewer.waitForFunction(id => document.querySelector(`[data-home-device="${id}"]`)?.getAttribute('aria-label')?.includes('position unknown'), id);
+    const tiltOnly = await viewer.evaluate(() => floorplan.curtainGeometry);
+    for (const id of ['venetian', 'shutter'])
+      assert.deepEqual(movingParts(tiltOnly, id), movingParts(flat, id), `${id} follows the reported tilt while its position is unknown`);
     // Rendering never commands a device; the tilt control only appears for a
     // slatted cover whose entity advertises set_cover_tilt_position.
     await publish(0, false, 50);
