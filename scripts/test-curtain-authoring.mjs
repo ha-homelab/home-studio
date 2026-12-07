@@ -47,6 +47,15 @@ if (process.argv.includes('--fixture')) {
   assert.equal(deriveCurtainStatus({ state: 'open', cover: { current_position: 50 } }, {}).position, 50);
   assert.equal(deriveCurtainStatus({ state: 'unavailable', cover: { current_position: 80, last_known: { position: 25 } } }, {}).position, 25);
   assert.equal(deriveCurtainStatus({ state: 'unavailable', cover: { last_known: { position: 200 } } }, {}).position, null);
+  // Tilt is a second reported axis: it needs the HA feature bit, a fresh report
+  // and a valid percentage; otherwise the position keeps owning the louvres.
+  assert.equal(deriveCurtainStatus({ state: 'open', cover: { current_position: 50, current_tilt_position: 35, supported_features: 143 } }, {}).tilt, 35);
+  assert.equal(deriveCurtainStatus({ state: 'open', cover: { current_tilt_position: 35, supported_features: 143 } }, {}).tiltSupported, true);
+  assert.equal(deriveCurtainStatus({ state: 'open', cover: { current_position: 50, current_tilt_position: 35 } }, {}).tilt, null);
+  assert.equal(deriveCurtainStatus({ state: 'unavailable', cover: { current_tilt_position: 35, supported_features: 143 } }, {}).tilt, null);
+  assert.equal(deriveCurtainStatus({ state: 'open', cover: { current_position: 50, current_tilt_position: 35, last_known: { position: 50 }, supported_features: 143 } }, {}).tilt, 35, 'A reported tilt is independent of remembered positions');
+  for (const current_tilt_position of [-1, 101, null, undefined, '35', NaN])
+    assert.equal(deriveCurtainStatus({ state: 'open', cover: { current_position: 50, current_tilt_position, supported_features: 143 } }, {}).tilt, null, `tilt ${current_tilt_position} is not a percentage`);
   const opening = [{ id: 'window', rect: [1.5, 0, 3.5, 0], start_m: [1.5, 0], end_m: [3.5, 0] }];
   for (const model_id of ['curtain_pair_open', 'curtain_pair_closed']) for (const mode of ['pair', 'left', 'right']) {
     const item = { ...floor.items[0], model_id, pattern_id: 'checks', pattern_color: '#ee3300' }, asset = buildFurnitureAsset(item);
@@ -144,6 +153,18 @@ if (process.argv.includes('--fixture')) {
     assert(open.every((slat, index) => slat.center >= closed[index].center - 1e-9), 'Opening gathers slats toward the headrail without moving the top one down');
     assert(open[open.length - 1].center > closed[closed.length - 1].center + .1, 'The bottom slat rises into the gathered stack');
     assert(open.every(slat => slat.height > .005), 'Gathered slats keep their thickness');
+    // A reported tilt overrides the position-derived angle while the stack keeps
+    // following the position, so a lowered blind stays lowered when it opens.
+    const applyTilt = (position, tilt) => updateCurtainFabric(object, item, { openings: ['window'], mode: 'slats' }, position, opening, item, tilt);
+    applyTilt(0, 100); const flat = describe();
+    applyTilt(0, 0); const shut = describe();
+    apply(0);
+    assert(flat.every((slat, index) => slat.height > .005 && slat.height < shut[index].height * .9), 'Reported tilt opens the louvres while the blind stays down');
+    assert.deepEqual(describe(), closed, 'Tilt updates leave no drift in the next position-only frame');
+    applyTilt(100, 0); const gathered = describe();
+    applyTilt(0, 0);
+    assert(gathered[gathered.length - 1].center > shut[shut.length - 1].center + .1, 'A fixed tilt still gathers slats by position');
+    assert(gathered.every(slat => slat.height > .005), 'Gathered louvres keep their thickness at a fixed tilt');
     const stacked = [...open].sort((a, b) => b.center - a.center);
     for (let index = 1; index < stacked.length; index++)
       assert(stacked[index].center + stacked[index].height / 2 <= stacked[index - 1].center - stacked[index - 1].height / 2 + 1e-9, 'Gathered slats stack without intersecting');

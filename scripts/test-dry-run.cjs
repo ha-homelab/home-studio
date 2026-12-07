@@ -36,7 +36,7 @@ test('dry run blocks every device path, native details, calibration and unknown 
   const f=fixture();f.panel.setDryRun(true);
   const commands=[...['light.lamp','switch.relay','input_boolean.helper','fan.room'].map(entity_id=>({type:'toggle',entity_id})),
     ...['turn_on','turn_off'].map(action=>({type:'tv_power',entity_id:'media_player.tv',action})),
-    ...['open_cover','close_cover','stop_cover','set_cover_position','power_on','record_position_check'].map(action=>({type:'curtain_command',entity_id:'cover.curtain',action,position:50})),
+    ...['open_cover','close_cover','stop_cover','set_cover_position','set_cover_tilt_position','power_on','record_position_check'].map(action=>({type:'curtain_command',entity_id:'cover.curtain',action,position:50,tilt_position:50})),
     ...['lock.door','media_player.tv','cover.curtain'].map(entity_id=>({type:'more_info',entity_id})),
     {type:'lock',entity_id:'lock.door',action:'unlock'}, {type:'future_action',entity_id:'switch.relay'}];
   const before=JSON.stringify(f.panel._hass.states);
@@ -73,12 +73,15 @@ test('normal mode retains validated service, curtain and native details behavior
   f.send({type:'toggle',entity_id:'switch.relay',request_id:'normal'});
   f.send({type:'tv_power',entity_id:'media_player.tv',action:'turn_off',request_id:'tv'});
   f.send({type:'curtain_command',entity_id:'cover.curtain',action:'close_cover',request_id:'cover'});
+  await flush();
+  f.send({type:'curtain_command',entity_id:'cover.curtain',action:'set_cover_tilt_position',tilt_position:35,request_id:'tilt'});
   f.send({type:'more_info',entity_id:'lock.door'});await flush();
   assert.deepEqual(plain(f.calls),[
     ['service','switch','toggle',{entity_id:'switch.relay'}],
     ['service','media_player','turn_off',{entity_id:'media_player.tv'}],
-    ['ws',{type:'home_floorplan/curtain_command',entity_id:'cover.curtain',action:'close_cover'}]]);
-  assert.equal(f.events[0].type,'hass-more-info');assert.equal(f.sent.length,3);assert.ok(f.sent.every(result=>result.ok));
+    ['ws',{type:'home_floorplan/curtain_command',entity_id:'cover.curtain',action:'close_cover'}],
+    ['ws',{type:'home_floorplan/curtain_command',entity_id:'cover.curtain',action:'set_cover_tilt_position',tilt_position:35}]]);
+  assert.equal(f.events[0].type,'hass-more-info');assert.equal(f.sent.length,4);assert.ok(f.sent.every(result=>result.ok));
 });
 
 test('unreadable and malformed stored preferences start safely with device commands blocked',async()=>{

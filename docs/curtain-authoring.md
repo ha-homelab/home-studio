@@ -37,7 +37,12 @@ fabric toward its headrail and carries the hem bar with its lower edge; at 100%
 open it keeps a short roll at the headrail instead of collapsing into a line. A
 Venetian blind or louvered shutter tilts its slats as it closes and gathers them
 toward the headrail as it opens, stacked with a gap so they never intersect; the
-frame and headrail stay fixed. Other
+frame and headrail stay fixed. When the bound cover reports
+`current_tilt_position` and advertises `set_cover_tilt_position` (feature 128),
+that tilt owns the louvre angle: 0 closes them and 100 leaves them flat while
+the position still drives the drop or the gathered stack. A reported tilt is
+never invented from the position, and without one the louvres keep following
+the reported position as before. Other
 catalog objects remain decorative and are never stretched into a covering.
 The state-driven geometry is a visualization, not a physical position sensor or
 proof of calibration. Existing cover controls retain their normal permissions.

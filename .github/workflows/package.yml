@@ -288,7 +288,9 @@ jobs:
           node scripts/test-device-onboarding.mjs
           node scripts/test-room-transform.mjs
           node scripts/test-curtain-authoring.mjs
-          node scripts/test-curtain-browser.cjs
+          # Firefox needs the software GL backend and a virtual display that the
+          # other browser suites in this repository use on Linux runners.
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a node scripts/test-curtain-browser.cjs
           node scripts/test-draft-storage.mjs
           for engine in chromium firefox webkit; do
             PLANNER_EDITING_ENGINE="$engine" node scripts/test-planner-editing.cjs

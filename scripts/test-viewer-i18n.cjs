@@ -28,7 +28,7 @@ const sidebarKeys = new Set([
   'No matching devices in this view.',
 ]);
 for (const key of sidebarKeys) assert.ok(Object.hasOwn(english, key), `missing sidebar translation: ${key}`);
-assert.ok(Object.keys(english).filter(key => !sidebarKeys.has(key)).length <= 154, 'the earlier viewer catalog stays scoped, including nine surroundings and ten indicator labels');
+assert.ok(Object.keys(english).filter(key => !sidebarKeys.has(key)).length <= 156, 'the earlier viewer catalog stays scoped, including nine surroundings, ten indicator labels and the two louvre-tilt controls');
 for (const { code } of locales) {
   assert.deepEqual(Object.keys(dictionaries[code]).sort(), Object.keys(english).sort(), code);
   for (const key of Object.keys(english)) {

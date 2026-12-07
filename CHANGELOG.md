@@ -15,6 +15,13 @@
   At 100% a roller blind keeps a short roll at its headrail instead of
   collapsing into a line, and gathered slats stack with a gap so they never
   intersect.
+- Venetian blinds and louvered shutters now follow a reported cover tilt. When
+  the entity reports `current_tilt_position` and supports
+  `set_cover_tilt_position`, the louvre angle uses that tilt (0 closed, 100
+  flat) while the position still controls the drop and the gathered stack, and
+  the curtain dialog offers a Tilt slider that sends the tilt command. Without
+  a reported tilt the louvres keep following the position, and a cover without
+  feature 128 never sees the control.
   Generated homes whose saved viewer lacks the blind pass are refused with the
   existing `unsupported_curtain_runtime` code instead of publishing a static
   covering.

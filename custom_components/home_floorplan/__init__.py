@@ -728,8 +728,9 @@ def ws_curtains(hass, connection, msg):
 @websocket_api.websocket_command({
     vol.Required("type"): "home_floorplan/curtain_command",
     vol.Required("entity_id"): cv.entity_id,
-    vol.Required("action"): vol.In(("power_on", "open_cover", "close_cover", "stop_cover", "set_cover_position", "record_position_check")),
+    vol.Required("action"): vol.In(("power_on", "open_cover", "close_cover", "stop_cover", "set_cover_position", "set_cover_tilt_position", "record_position_check")),
     vol.Optional("position"): vol.All(vol.Coerce(int), vol.Range(min=0, max=100)),
+    vol.Optional("tilt_position"): vol.All(vol.Coerce(int), vol.Range(min=0, max=100)),
 })
 @_when_active
 @websocket_api.async_response
@@ -788,12 +789,14 @@ async def ws_curtain_command(hass, connection, msg):
             hass.data[DOMAIN]["curtains"]["record_check"](entity_id)
             connection.send_result(msg["id"], {})
             return
-        feature = {"open_cover": 1, "close_cover": 2, "set_cover_position": 4, "stop_cover": 8}[action]
-        if not cover.attributes.get("supported_features", 0) & feature or (action == "set_cover_position" and "position" not in msg):
+        feature = {"open_cover": 1, "close_cover": 2, "set_cover_position": 4, "stop_cover": 8,
+                   "set_cover_tilt_position": 128}[action]
+        missing = {"set_cover_position": "position", "set_cover_tilt_position": "tilt_position"}.get(action)
+        if not cover.attributes.get("supported_features", 0) & feature or (missing and missing not in msg):
             connection.send_error(msg["id"], "unsupported", "This curtain does not support that command.")
             return
         data = {"entity_id": entity_id}
-        if action == "set_cover_position":
-            data["position"] = msg["position"]
+        if missing:
+            data[missing] = msg[missing]
         await hass.services.async_call("cover", action, data, blocking=True, context=Context(user_id=connection.user.id))
     connection.send_result(msg["id"], {})

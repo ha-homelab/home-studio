@@ -80,6 +80,11 @@
     <label for="curtainPosition"><span data-viewer-i18n="Open">Open</span> <output id="curtainPercent">—</output></label>
     <input id="curtainPosition" type="range" min="0" max="100" step="1">
     <button id="curtainApply" data-viewer-i18n="Set position">Set position</button><button id="curtainDetails" data-viewer-i18n="More details">More details</button>
+    <div id="curtainTiltControls" hidden>
+      <label for="curtainTilt"><span data-viewer-i18n="Tilt">Tilt</span> <output id="curtainTiltPercent">—</output></label>
+      <input id="curtainTilt" type="range" min="0" max="100" step="1">
+      <button id="curtainTiltApply" data-viewer-i18n="Set tilt">Set tilt</button>
+    </div>
     <details id="curtainRecovery">
       <summary>Check position after power loss</summary>
       <p>A connected motor can still have an inaccurate travel reference. HA may repeat an old percentage after reconnecting.</p>
