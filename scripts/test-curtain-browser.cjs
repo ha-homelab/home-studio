@@ -1,7 +1,7 @@
 // Real inspector/export/viewer coverage using fictional cover states only.
 const assert = require('node:assert/strict'), fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const http = require('node:http'), { spawnSync } = require('node:child_process');
-const { browserLaunchOptions, loadPlaywright, selectedEngines } = require('./browser-stability-diagnostics.cjs');
+const { browserLaunchOptions, loadPlaywright, selectedEngines, VIEWER_LOAD_BUDGET_MS } = require('./browser-stability-diagnostics.cjs');
 const root = path.resolve(__dirname, '..'), temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'curtain-browser-'));
 const fixture = JSON.parse(spawnSync('node', ['scripts/test-curtain-authoring.mjs', '--fixture'], { cwd: root, encoding: 'utf8' }).stdout);
 delete fixture.floors[0].items[0].curtain; fixture.floors[0].items[0].entity_id = '';
@@ -94,7 +94,9 @@ async function exercise(engine, origin) {
     await page.goto(origin + '/host');
     await page.evaluate(html => { const frame = document.createElement('iframe'); frame.sandbox = 'allow-scripts'; frame.srcdoc = html; document.body.append(frame); }, html);
     const viewer = await (await page.locator('iframe').elementHandle()).contentFrame();
-    await viewer.waitForFunction(() => window.floorplan?.renderCount > 0);
+    // Software WebGL on CI runners may need the repository's full cold-load
+    // budget; the default 30-second wait is shorter than that budget.
+    await viewer.waitForFunction(() => window.floorplan?.renderCount > 0, null, { timeout: VIEWER_LOAD_BUDGET_MS });
     await page.evaluate(items => {
       const channel = new MessageChannel(); window.channel = channel.port1; window.messages = [];
       channel.port1.onmessage = event => {
