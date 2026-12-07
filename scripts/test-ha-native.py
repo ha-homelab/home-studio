@@ -998,6 +998,35 @@ class PermissionTests(unittest.IsolatedAsyncioTestCase):
         await integration.ws_curtain_command(self.hass, connection, {"id": 2, "entity_id": "cover.blind", "action": "open_cover"})
         self.assertEqual(connection.errors[0][0], "unauthorized")
 
+    async def test_cover_tilt_commands_need_the_feature_and_forward_the_percentage(self):
+        self.state["data"]["main"]["items"] = [{"entity_id": "cover.blind"}]
+        calls = []
+
+        async def record(domain, service, data, **kwargs):
+            calls.append((domain, service, dict(data)))
+
+        self.hass.services = types.SimpleNamespace(async_call=record)
+        state = types.SimpleNamespace(state="open", attributes={"supported_features": 143})
+        self.hass.states = types.SimpleNamespace(get=lambda entity_id: state if entity_id == "cover.blind" else None)
+        connection = Connection()
+        connection.user.id = "user"
+        await integration.ws_curtain_command(self.hass, connection, {"id": 1, "entity_id": "cover.blind", "action": "set_cover_tilt_position", "tilt_position": 35})
+        self.assertFalse(connection.errors)
+        self.assertEqual(calls, [("cover", "set_cover_tilt_position", {"entity_id": "cover.blind", "tilt_position": 35})])
+        # Every other cover command keeps working through the shared feature table.
+        await integration.ws_curtain_command(self.hass, connection, {"id": 2, "entity_id": "cover.blind", "action": "set_cover_position", "position": 40})
+        self.assertFalse(connection.errors)
+        self.assertEqual(calls[-1], ("cover", "set_cover_position", {"entity_id": "cover.blind", "position": 40}))
+        # Without feature 128 the tilt command is refused and never reaches HA.
+        state.attributes["supported_features"] = 15
+        await integration.ws_curtain_command(self.hass, connection, {"id": 3, "entity_id": "cover.blind", "action": "set_cover_tilt_position", "tilt_position": 35})
+        self.assertEqual(connection.errors[-1][0], "unsupported")
+        # A tilt command without its percentage is refused too.
+        state.attributes["supported_features"] = 143
+        await integration.ws_curtain_command(self.hass, connection, {"id": 4, "entity_id": "cover.blind", "action": "set_cover_tilt_position"})
+        self.assertEqual(connection.errors[-1][0], "unsupported")
+        self.assertEqual(len(calls), 2)
+
     async def test_public_assets_are_exact_mapped_paths_with_cors(self):
         path = self.root / "main/index.html"
         view = native.StudioAssetsView({"planner/index.html": path})

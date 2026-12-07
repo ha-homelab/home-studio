@@ -155,7 +155,7 @@ homeView = (() => {
   const coverIcon='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 3h20M4 4v17h5V4m11 0v17h-5V4M7 5v13m10-13v13M9 16l-5-2m11 2 5-2"/></svg>';
   const isCover=item=>!applianceSpec(item)&&!presenceSpec(item)&&item.entity_id?.startsWith('cover.');
   const curtainStateFor=item=>deriveCurtainStatus(haStates[item.entity_id],haStates);
-  let curtainItem=null,curtainDirty=false,curtainCheckCycle=null;
+  let curtainItem=null,curtainDirty=false,curtainTiltDirty=false,curtainCheckCycle=null;
   const curtainCommands=new Map();
   const describeCurtain=item=>{const info=curtainStateFor(item);return (info.description||describeDeviceState(deviceDisplayState(item)))+(info.position!==null?` · ${info.remembered?'last known ':'HA reports '}${info.position}% open`:' · position unknown');};
   const isTV=item=>!applianceSpec(item)&&!presenceSpec(item)&&item.entity_id?.startsWith('media_player.');
@@ -769,12 +769,12 @@ homeView = (() => {
       const busy=pending.has(item.entity_id)||curtainCommands.has(item.entity_id);
       const appearance=resolveLightAppearance(haStates[item.entity_id]);
       if(isCover(item)){
-        const {position,seconds}=curtainStateFor(item);
+        const {position,tilt,seconds}=curtainStateFor(item);
         marker.dataset.countdown=seconds?`${seconds}s`:'';
-        if(position!==point.curtainPosition){
-          const anchor=updateCurtainFabric(point.object,item,model.cover_windows?.[item.id],position,model.openings,point.original);
+        if(position!==point.curtainPosition||tilt!==point.curtainTilt){
+          const anchor=updateCurtainFabric(point.object,item,model.cover_windows?.[item.id],position,model.openings,point.original,tilt);
           if(anchor)point.position.copy(anchor);
-          point.curtainPosition=position;
+          point.curtainPosition=position;point.curtainTilt=tilt;
           invalidateShadows();
         }
       }
@@ -867,7 +867,7 @@ homeView = (() => {
     const state=deviceDisplayState(item);
     if(!tvPower&&isAudio(item)){const anchor=points.find(point=>point.item.id===item.id)?.marker;if(showMediaControls(item.id,anchor,{focus:true}))return;}
     if(receiverSpec(item)&&bridge&&haConnected){inspectActivitySource(item);return;}
-    if(isCover(item)&&bridge&&haConnected){curtainItem=item;curtainDirty=false;curtainCheckCycle=null;curtainError=null;$('curtainChecked').checked=false;$('curtainError').hidden=true;updateCurtainDialog();$('curtainDialog').showModal();const action=curtainStateFor(item).action;if(quick&&action)curtainCommand(action);return;}
+    if(isCover(item)&&bridge&&haConnected){curtainItem=item;curtainDirty=false;curtainTiltDirty=false;curtainCheckCycle=null;curtainError=null;$('curtainChecked').checked=false;$('curtainError').hidden=true;updateCurtainDialog();$('curtainDialog').showModal();const action=curtainStateFor(item).action;if(quick&&action)curtainCommand(action);return;}
     // Native properties require a deliberate hold or the explicit Details button.
     if ((!tvPower&&!isToggle(item)) || !bridge || !haConnected || !['on','off'].includes(state) || pending.has(item.entity_id)) return;
     if(haStates[item.entity_id]?.can_control===false)return;
@@ -911,27 +911,34 @@ homeView = (() => {
     $('curtainPower').textContent=`Power on · ${haStates[guard]?.name||guard} · ${info.seconds?info.seconds+'s':info.canPowerOn?'wait 50s':'unavailable'}`;
     $('curtainPower').disabled=entity?.can_control===false||!haConnected||!info.canPowerOn||curtainCommands.has(curtainItem.entity_id);
     for(const [id,feature] of [['curtainOpen',1],['curtainClose',2],['curtainStop',8],['curtainPosition',4],['curtainApply',4]])$(id).disabled=!ready||!(features&feature);
+    // Only a slatted covering has louvres, and only a cover that advertises
+    // set_cover_tilt_position accepts the second axis.
+    const tiltControls=model.cover_windows?.[curtainItem.id]?.mode==='slats'&&!!(features&128);
+    $('curtainTiltControls').hidden=!tiltControls;
+    for(const id of ['curtainTilt','curtainTiltApply'])$(id).disabled=!ready||!tiltControls;
     if(!curtainDirty){$('curtainPosition').value=info.position??50;$('curtainPercent').textContent=info.position===null?'Unknown':info.position+'%';}
+    if(!curtainTiltDirty){$('curtainTilt').value=info.tilt??50;$('curtainTiltPercent').textContent=info.tilt===null?'Unknown':info.tilt+'%';}
   }
   function curtainCommand(action){
     if(!curtainItem||!bridge||!haConnected)return;
     const entity_id=curtainItem.entity_id,info=curtainStateFor(curtainItem);
     if(haStates[entity_id]?.can_control===false)return;
     if(curtainCommands.has(entity_id)||(action==='power_on'?!info.canPowerOn:!info.ready))return;
-    const feature={open_cover:1,close_cover:2,stop_cover:8,set_cover_position:4}[action];
+    const feature={open_cover:1,close_cover:2,stop_cover:8,set_cover_position:4,set_cover_tilt_position:128}[action];
     if(feature&&!(haStates[entity_id]?.cover?.supported_features&feature))return;
     if(action==='record_position_check'&&(!$('curtainChecked').checked||info.remembered))return;
     const request_id='curtain_'+(++sequence);curtainCommands.set(entity_id,request_id);
     curtainError=null;
     $('curtainError').hidden=true;
-    bridge.postMessage({type:'curtain_command',entity_id,action,request_id,...(action==='set_cover_position'?{position:Number($('curtainPosition').value)}:{})});
+    bridge.postMessage({type:'curtain_command',entity_id,action,request_id,...(action==='set_cover_position'?{position:Number($('curtainPosition').value)}:{}),...(action==='set_cover_tilt_position'?{tilt_position:Number($('curtainTilt').value)}:{})});
     refreshControls();
     setTimeout(()=>{if(curtainCommands.get(entity_id)!==request_id)return;curtainCommands.delete(entity_id);if(curtainItem?.entity_id===entity_id)curtainError={key:'Command confirmation timed out. Check device state before retrying.'};refreshControls();},15000);
   }
   $('curtainChecked').onchange=updateCurtainDialog;
   $('curtainRecordCheck').onclick=()=>curtainCommand('record_position_check');
   $('curtainPosition').oninput=()=>{curtainDirty=true;$('curtainPercent').textContent=$('curtainPosition').value+'%';};
-  for(const [id,action] of [['curtainPower','power_on'],['curtainOpen','open_cover'],['curtainClose','close_cover'],['curtainStop','stop_cover'],['curtainApply','set_cover_position']])$(id).onclick=()=>curtainCommand(action);
+  $('curtainTilt').oninput=()=>{curtainTiltDirty=true;$('curtainTiltPercent').textContent=$('curtainTilt').value+'%';};
+  for(const [id,action] of [['curtainPower','power_on'],['curtainOpen','open_cover'],['curtainClose','close_cover'],['curtainStop','stop_cover'],['curtainApply','set_cover_position'],['curtainTiltApply','set_cover_tilt_position']])$(id).onclick=()=>curtainCommand(action);
   $('curtainDetails').onclick=()=>{if(curtainItem){bridge?.postMessage({type:'more_info',entity_id:curtainItem.entity_id});$('curtainDialog').close();}};
   // Advance the receipt clock monotonically even if wall time moves backward.
   // Repeated states, dialog reopening and rerenders cannot restart a lease.

@@ -1,13 +1,15 @@
 // Real inspector/export/viewer coverage using fictional cover states only.
 const assert = require('node:assert/strict'), fs = require('node:fs'), os = require('node:os'), path = require('node:path');
-const http = require('node:http'), { spawnSync } = require('node:child_process'), { chromium } = require('playwright');
-const { browserLaunchOptions } = require('./browser-stability-diagnostics.cjs');
+const http = require('node:http'), { spawnSync } = require('node:child_process');
+const { browserLaunchOptions, loadPlaywright, selectedEngines } = require('./browser-stability-diagnostics.cjs');
 const root = path.resolve(__dirname, '..'), temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'curtain-browser-'));
 const fixture = JSON.parse(spawnSync('node', ['scripts/test-curtain-authoring.mjs', '--fixture'], { cwd: root, encoding: 'utf8' }).stdout);
 delete fixture.floors[0].items[0].curtain; fixture.floors[0].items[0].entity_id = '';
+const engines = selectedEngines(process.env.CURTAIN_BROWSER_ENGINES || 'chromium,firefox,webkit');
+const { playwright } = loadPlaywright();
 
 (async () => {
-  let browser, server;
+  let server;
   try {
     server = http.createServer((request, response) => {
       const route = new URL(request.url, 'http://localhost').pathname;
@@ -19,7 +21,17 @@ delete fixture.floors[0].items[0].curtain; fixture.floors[0].items[0].entity_id 
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const origin = `http://127.0.0.1:${server.address().port}`;
-    browser = await chromium.launch(browserLaunchOptions('chromium', true));
+    for (const engine of engines) await exercise(engine, origin);
+  } finally {
+    if (server) await new Promise(resolve => server.close(resolve));
+    fs.rmSync(temporary, { recursive: true, force: true });
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });
+
+async function exercise(engine, origin) {
+  let browser;
+  try {
+    browser = await playwright[engine].launch(browserLaunchOptions(engine, true));
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } }), page = await context.newPage(), errors = [], external = [];
     page.on('pageerror', error => errors.push(String(error)));
     await context.route('**/*', route => { if (route.request().url().startsWith(origin + '/')) return route.continue(); external.push(route.request().url()); return route.abort(); });
@@ -94,8 +106,8 @@ delete fixture.floors[0].items[0].curtain; fixture.floors[0].items[0].entity_id 
       document.querySelector('iframe').contentWindow.postMessage({ type: 'home-floorplan:init', can_edit: true, items }, '*', [channel.port2]);
     }, model.inventory);
     await page.waitForFunction(() => messages.some(message => message.type === 'model_config'));
-    const publish = async (position, remembered = false) => {
-      await page.evaluate(({ position, remembered }) => channel.postMessage({ type: 'states', connected: true, states: Object.fromEntries(['pair', 'left', 'right', 'roller', 'venetian', 'shutter'].map(id => [`cover.${id}`, { state: remembered ? 'unavailable' : position === 0 ? 'closed' : 'open', cover: remembered ? { last_known: { position }, supported_features: 15 } : { current_position: position, supported_features: 15 } }])) }), { position, remembered });
+    const publish = async (position, remembered = false, tilt) => {
+      await page.evaluate(({ position, remembered, tilt }) => channel.postMessage({ type: 'states', connected: true, states: Object.fromEntries(['pair', 'left', 'right', 'roller', 'venetian', 'shutter'].map(id => [`cover.${id}`, { state: remembered ? 'unavailable' : position === 0 ? 'closed' : 'open', cover: remembered ? { last_known: { position }, supported_features: 15 } : { current_position: position, supported_features: tilt === undefined ? 15 : 143, ...(tilt === undefined ? {} : { current_tilt_position: tilt }) } }])) }), { position, remembered, tilt });
       for (const id of ['pair', 'roller'])
         await viewer.waitForFunction(([id, expected]) => document.querySelector(`[data-home-device="${id}"]`)?.getAttribute('aria-label')?.includes(expected), [id, `${remembered ? 'last known ' : 'HA reports '}${position}%`]);
       return viewer.evaluate(() => floorplan.curtainGeometry);
@@ -155,12 +167,39 @@ delete fixture.floors[0].items[0].curtain; fixture.floors[0].items[0].entity_id 
       const slats = data[id].filter(mesh => mesh.blindSlat).map(mesh => ({ top: Math.max(...mesh.positions.filter((_, index) => index % 3 === 1)), bottom: Math.min(...mesh.positions.filter((_, index) => index % 3 === 1)) })).sort((a, b) => b.bottom - a.bottom);
       for (let index = 1; index < slats.length; index++) assert(slats[index].top <= slats[index - 1].bottom + 1e-9, `${id} gathers without intersecting slats at ${position}%`);
     }
+    // A reported tilt is its own axis: a fully lowered blind flattens its
+    // louvres at tilt 100 and closes them again at tilt 0.
+    const louvreHeights = (data, id) => data[id].filter(mesh => mesh.blindSlat).map(height);
+    const flat = await publish(0, false, 100), lowered = await publish(0, false, 0);
+    for (const id of ['venetian', 'shutter']) {
+      assert(louvreHeights(flat, id).length > 0, `${id} exposes slats for a tilt-only state`);
+      assert(louvreHeights(flat, id).every((value, index) => value > .005 && value < louvreHeights(lowered, id)[index] * .9), `${id} louvres follow the reported tilt, not the position: ${JSON.stringify({flat: louvreHeights(flat, id), lowered: louvreHeights(lowered, id)})}`);
+    }
+    assert.notDeepEqual(movingParts(await publish(100, false, 0), 'venetian'), movingParts(lowered, 'venetian'), 'A fixed tilt still gathers slats by position');
     assert.deepEqual(await publish(50, true), half, 'Last known cover position uses the same geometry');
     assert.deepEqual(await publish(0), closed, 'State roundtrips have no deformation drift');
     assert.deepEqual(await page.evaluate(() => messages.filter(message => ['curtain_command', 'toggle', 'media_command'].includes(message.type))), []);
+    // Rendering never commands a device; the tilt control only appears for a
+    // slatted cover whose entity advertises set_cover_tilt_position.
+    await publish(0, false, 50);
+    await viewer.locator('[data-home-device="venetian"]').click();
+    await viewer.locator('#curtainDialog').waitFor();
+    assert.equal(await viewer.locator('#curtainTiltControls').isVisible(), true, 'A slatted cover offers a tilt control');
+    await viewer.locator('#curtainTilt').evaluate(input => { input.value = '35'; input.dispatchEvent(new Event('input', { bubbles: true })); });
+    await viewer.locator('#curtainTiltPercent').filter({ hasText: '35%' }).waitFor();
+    await viewer.locator('#curtainTiltApply').click();
+    await page.waitForFunction(() => messages.some(message => message.type === 'curtain_command' && message.action === 'set_cover_tilt_position'));
+    const tiltCommand = await page.evaluate(() => messages.filter(message => message.type === 'curtain_command').at(-1));
+    assert.equal(tiltCommand.entity_id, 'cover.venetian');
+    assert.equal(tiltCommand.tilt_position, 35);
+    await viewer.locator('#curtainDialog').evaluate(dialog => dialog.close());
+    await viewer.locator('[data-home-device="roller"]').click();
+    await viewer.locator('#curtainDialog').waitFor();
+    assert.equal(await viewer.locator('#curtainTiltControls').isVisible(), false, 'A roller blind has no louvres to tilt');
+    await viewer.locator('#curtainDialog').evaluate(dialog => dialog.close());
     assert.deepEqual(errors, []); assert.deepEqual(external, []);
-    console.log('Curtain browser passed: explicit inspector binding, alignment/Undo, cover-only validation, exported metadata, production fabric and blind batching, roller retraction, louvre tilt, live and remembered positions, fixed rails and frames, no commands.');
+    console.log(`Curtain browser passed in ${engine}: explicit inspector binding, alignment/Undo, cover-only validation, exported metadata, production fabric and blind batching, roller retraction, louvre tilt from position and reported tilt, live and remembered positions, fixed rails and frames, one tilt command and no other commands.`);
   } finally {
-    await browser?.close(); if (server) await new Promise(resolve => server.close(resolve)); fs.rmSync(temporary, { recursive: true, force: true });
+    await browser?.close();
   }
-})().catch(error => { console.error(error); process.exitCode = 1; });
+}
