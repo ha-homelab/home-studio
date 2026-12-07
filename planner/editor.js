@@ -22,7 +22,7 @@ import { t, LOCALES, initI18n, setLocale, getLocale, onLocaleChange, translateSt
 import * as THREE from '../vendor/three.module.min.js';
 import { LIMITS, ITEM_TYPES, clone, round, distance, signedArea, pointInPolygon, projectOnWall, nearestOpeningOffset, nextId, newFloor, blankProject, outlineRoom, validateProject, wallPieces, floorBounds, doorSwing, doorSwingGeometry } from './model.js';
 import { CATALOG } from './catalog.js';
-import { getCatalogModel, getCatalogStyle, buildFurnitureAsset, PATTERNS, supportsFurniturePattern, supportsCurtain } from './furniture.js';
+import { getCatalogModel, getCatalogStyle, buildFurnitureAsset, PATTERNS, supportsFurniturePattern, coverBinding, coverBindingModes, defaultCoverBindingMode } from './furniture.js';
 
 const initialLocale = await initI18n();
 const $ = id => document.getElementById(id);
@@ -700,7 +700,8 @@ function buildInspector(parent) {
       if (o.name === previous?.label || o.name === LABELS[o.type]) o.name = next.label;
       o.model_id = next.id; o.type = next.type; o.style_id ||= next.default_style;
       if (!supportsFurniturePattern(next)) { delete o.pattern_id; delete o.pattern_color; }
-      if (!supportsCurtain(next)) delete o.curtain;
+      if (!coverBinding(next)) delete o.curtain;
+      else if (o.curtain && !coverBindingModes(next).includes(o.curtain.mode)) o.curtain.mode = defaultCoverBindingMode(next);
     }, () => t('Item design changed. Size and position kept.')), { options: [{ value: '', label: originalModel ? 'Original installed model' : t('Basic shape / device') }, ...CATALOG.models.map(entry => ({ value: entry.id, label: t(`model.${entry.id}`) }))], help: t('Changes the shape while keeping your size and placement.') });
     if (model) {
       const style = getCatalogStyle(object.style_id || model.default_style);
@@ -734,8 +735,9 @@ function buildInspector(parent) {
     section(parent, t('Home Assistant'));
     if (haCatalog) renderEntityPicker(parent, object, f);
     field(parent, t('Entity ID (optional)'), object.entity_id, v => editObject(o => { o.entity_id = v.trim(); }), { dir: 'ltr', help: haContext ? 'Bind an entity to this item. Publishing enables its controls in the family view.' : t('Example: light.living_room. Any Home Assistant entity can be linked. In the installed plan, lights, switches and fans have quick toggles; sensors show readings; media players show artwork and controls; Details opens native controls for other entities. This offline planner only stores the mapping and never controls devices.') });
-    if (supportsCurtain(model)) {
-      section(parent, 'Curtain movement');
+    if (coverBinding(model)) {
+      const kind = coverBinding(model), modes = coverBindingModes(model);
+      section(parent, kind === 'curtain' ? 'Curtain movement' : 'Window covering movement');
       field(parent, 'Window opening', object.curtain?.opening_id || '', value => editObject((item, target) => {
         if (!value) { delete item.curtain; return; }
         const opening = target.openings.find(entry => entry.id === value && entry.type === 'window');
@@ -749,9 +751,11 @@ function buildInspector(parent) {
         item.dimensions_m.width = round(opening.width_m + .2);
         item.dimensions_m.height = round(Math.min(target.height_m, opening.head_m + .15) - item.position_m.y);
         item.rotation_deg = round(-Math.atan2(uz, ux) * 180 / Math.PI + (inward < 0 ? 180 : 0));
-        item.curtain = { opening_id: value, mode: item.curtain?.mode || 'pair' };
-      }, 'Curtain aligned to the selected window.'), { options: [{ value: '', label: 'Decorative only — no window binding' }, ...f.openings.filter(entry => entry.type === 'window').map(entry => ({ value: entry.id, label: `${entry.id} · ${entry.width_m} m · ${entry.wall_id}` }))], help: 'Choose a window explicitly to align and size this curtain. Enter a cover entity above for reported movement in the published home.' });
-      if (object.curtain) field(parent, 'Opening direction', object.curtain.mode, value => editObject(item => { item.curtain.mode = value; }), { options: [{ value: 'pair', label: 'Two panels — open from center' }, { value: 'left', label: 'Gather to the left' }, { value: 'right', label: 'Gather to the right' }], help: 'Left and right are viewed from in front of the curtain. Rails stay fixed. Preview shows the design; the published home follows the reported or last known cover position.' });
+        const mode = item.curtain?.mode;
+        item.curtain = { opening_id: value, mode: modes.includes(mode) ? mode : defaultCoverBindingMode(model) };
+      }, kind === 'curtain' ? 'Curtain aligned to the selected window.' : 'Window covering aligned to the selected window.'), { options: [{ value: '', label: 'Decorative only — no window binding' }, ...f.openings.filter(entry => entry.type === 'window').map(entry => ({ value: entry.id, label: `${entry.id} · ${entry.width_m} m · ${entry.wall_id}` }))], help: kind === 'curtain' ? 'Choose a window explicitly to align and size this curtain. Enter a cover entity above for reported movement in the published home.' : 'Choose a window explicitly to align and size this window covering. Enter a cover entity above for reported movement in the published home.' });
+      if (object.curtain && kind === 'curtain') field(parent, 'Opening direction', object.curtain.mode, value => editObject(item => { item.curtain.mode = value; }), { options: [{ value: 'pair', label: 'Two panels — open from center' }, { value: 'left', label: 'Gather to the left' }, { value: 'right', label: 'Gather to the right' }], help: 'Left and right are viewed from in front of the curtain. Rails stay fixed. Preview shows the design; the published home follows the reported or last known cover position.' });
+      if (object.curtain && kind !== 'curtain') parent.append(node('p', 'help', kind === 'roller' ? '0% is fully lowered and 100% is rolled up. The fabric and hem bar follow the reported or last known cover position; the headrail stays fixed.' : '0% closes the slats and 100% raises and opens them. Slats follow the reported or last known cover position; the frame stays fixed.'));
     }
     field(parent, t('Notes'), object.notes, v => editObject(o => { o.notes = v; }), { rows: 3 });
   }

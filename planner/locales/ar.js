@@ -515,6 +515,8 @@ export default {
   "model.curtain_pair_open": "زوج ستائر مفتوحة برباطات",
   "model.curtain_pair_closed": "زوج ستائر مغلقة بالكامل",
   "model.roller_blind": "ستارة لفّافة منخفضة جزئياً",
+  "model.venetian_blind": "Venetian blind with tilted slats",
+  "model.louvered_shutter": "Louvered window shutter",
   "model.coat_tree": "علاقة معاطف متفرعة",
   "model.shoe_storage_bench": "مقعد تخزين أحذية بوسادة",
   "model.folding_room_screen": "فاصل غرفة قماشي بثلاثة ألواح",

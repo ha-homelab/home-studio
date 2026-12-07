@@ -33,7 +33,7 @@ else:
     from exporters import export_models
     from viewer_locales import load_viewer_i18n, viewer_i18n_expression
     from material_textures import validate_material_textures, material_uv
-from .furniture import build_furniture_asset, validate_furniture_appearance, supports_curtain, MODELS
+from .furniture import build_furniture_asset, validate_furniture_appearance, cover_binding_modes, MODELS
 from .site_model import validate_site
 from .documentation_model import validate_documentation
 
@@ -322,10 +322,11 @@ def validate_project(project, *, complete=True):
                 binding = item["curtain"]
                 fields(binding, {"opening_id", "mode"}, ip + ".curtain")
                 identifier(binding["opening_id"], ip + ".curtain.opening_id")
-                if not supports_curtain(MODELS.get(item.get("model_id"))):
-                    fail(ip + ".curtain", "a curtain binding requires a curtain design")
-                if binding["mode"] not in ("left", "right", "pair"):
-                    fail(ip + ".curtain.mode", "choose left, right, or pair")
+                modes = cover_binding_modes(MODELS.get(item.get("model_id")))
+                if not modes:
+                    fail(ip + ".curtain", "a window binding requires a curtain, blind or shutter design")
+                if binding["mode"] not in modes:
+                    fail(ip + ".curtain.mode", "choose left, right, or pair" if modes[0] == "pair" else "choose the movement this window covering supports")
                 if not any(opening["id"] == binding["opening_id"] and opening["type"] == "window" for opening in floor["openings"]):
                     fail(ip + ".curtain.opening_id", "choose an existing window on this floor")
                 if entity and not entity.startswith("cover."):

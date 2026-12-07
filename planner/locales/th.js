@@ -516,6 +516,8 @@ export default {
   "model.curtain_pair_open": "ม่านคู่เปิดพร้อมสายรวบ",
   "model.curtain_pair_closed": "ม่านคู่ปิดสนิท",
   "model.roller_blind": "ม่านม้วนลดลงบางส่วน",
+  "model.venetian_blind": "Venetian blind with tilted slats",
+  "model.louvered_shutter": "Louvered window shutter",
   "model.coat_tree": "ที่แขวนเสื้อทรงกิ่งไม้",
   "model.shoe_storage_bench": "ม้านั่งเก็บรองเท้าพร้อมเบาะ",
   "model.folding_room_screen": "ฉากกั้นห้องผ้าสามแผง",

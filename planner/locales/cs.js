@@ -219,6 +219,8 @@ export default {
   "model.curtain_pair_open": "Pár roztažených závěsů s úvazy",
   "model.curtain_pair_closed": "Pár zcela zatažených závěsů",
   "model.roller_blind": "Částečně stažená roleta",
+  "model.venetian_blind": "Venetian blind with tilted slats",
+  "model.louvered_shutter": "Louvered window shutter",
   "model.coat_tree": "Rozvětvený věšák",
   "model.shoe_storage_bench": "Lavice na boty s polštářem",
   "model.folding_room_screen": "Třídílný látkový paraván",

@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Added
+
+- Window coverings now animate from a Home Assistant cover position instead of
+  only sliding curtains. A bound roller blind retracts its fabric and carries
+  its hem bar; a Venetian blind or louvered shutter tilts its slats closed and
+  gathers them toward the headrail. The item library gains the Venetian blind
+  and louvered shutter designs, all three covering designs accept the existing
+  `cover.*` entity and curtain controls, and a design rejects a movement it does
+  not have. The reported 0% (closed) and 100% (open) positions are exact, a
+  remembered position renders identically, and frames and headrails stay fixed.
+  Generated homes whose saved viewer lacks the blind pass are refused with the
+  existing `unsupported_curtain_runtime` code instead of publishing a static
+  covering.
+
 ### Changed
 
 - Pull request validation now requires a reviewed `core` acceptance tier of 25

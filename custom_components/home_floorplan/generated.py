@@ -105,7 +105,8 @@ class _ViewerScripts(HTMLParser):
 def _check_curtain_runtime(html, floor):
     # Commissioned cover_windows remain supported by their original viewer.
     # Only source-authored bindings need the newer catalog fabric/mode path.
-    if not any("curtain" in item for item in floor["items"]):
+    bindings = [item["curtain"] for item in floor["items"] if "curtain" in item]
+    if not bindings:
         return
     scripts = _ViewerScripts()
     scripts.feed(html)
@@ -121,6 +122,15 @@ def _check_curtain_runtime(html, floor):
                           "Update its generated viewer through the original home build/update process, "
                           "or choose Decorative only for the new curtains before publishing. "
                           "The current published home is unchanged.")
+    # Blinds and shutters need the blind tag propagation and geometry pass as well.
+    if any(binding.get("mode") in ("roller", "slats") for binding in bindings):
+        blind = ("blindFabric:part.blind_fabric===true", "functionupdateBlindFabric(")
+        if not all(fragment in code for fragment in blind):
+            raise NativeError("unsupported_curtain_runtime",
+                              "This generated home's saved viewer does not support newly bound blinds or shutters. "
+                              "Update its generated viewer through the original home build/update process, "
+                              "or choose Decorative only for the new window coverings before publishing. "
+                              "The current published home is unchanged.")
 
 
 def _check_site_runtime(html, project):

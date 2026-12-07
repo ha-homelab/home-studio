@@ -219,6 +219,8 @@ export default {
   "model.curtain_pair_open": "Par de cortinas abertas com abraçadeiras",
   "model.curtain_pair_closed": "Par de cortinas totalmente fechadas",
   "model.roller_blind": "Estore de rolo parcialmente descido",
+  "model.venetian_blind": "Venetian blind with tilted slats",
+  "model.louvered_shutter": "Louvered window shutter",
   "model.coat_tree": "Cabide de pé ramificado",
   "model.shoe_storage_bench": "Banco sapateira com almofada",
   "model.folding_room_screen": "Biombo de tecido de três painéis",

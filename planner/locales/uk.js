@@ -219,6 +219,8 @@ export default {
   "model.curtain_pair_open": "Пара відкритих штор із підхватами",
   "model.curtain_pair_closed": "Пара повністю закритих штор",
   "model.roller_blind": "Частково опущена рулонна штора",
+  "model.venetian_blind": "Venetian blind with tilted slats",
+  "model.louvered_shutter": "Louvered window shutter",
   "model.coat_tree": "Розгалужена підлогова вішалка",
   "model.shoe_storage_bench": "Лава для взуття з подушкою",
   "model.folding_room_screen": "Тристулкова тканинна ширма",

@@ -28,6 +28,14 @@ delete fixture.floors[0].items[0].curtain; fixture.floors[0].items[0].entity_id 
     await page.locator('[data-object-kind="items"]').first().click();
     const field = name => page.locator('#inspector-body').getByLabel(name, { exact: true });
     const project = () => page.evaluate(() => planner.getProject());
+    // Choosing a blind design binds the same field to its own movement only.
+    await field('Design').selectOption('venetian_blind');
+    await field('Window opening').selectOption('window');
+    assert.deepEqual((await project()).floors[0].items[0].curtain, { opening_id: 'window', mode: 'slats' });
+    assert.equal(await field('Opening direction').count(), 0, 'A slatted covering has no panel direction');
+    await page.locator('#undo').click(); await page.locator('#undo').click();
+    assert.deepEqual(await project(), fixture, 'Blind design and binding undo together');
+    await page.locator('[data-object-kind="items"]').first().click();
     await field('Window opening').selectOption('window');
     let bound = await project();
     assert.deepEqual(bound.floors[0].items[0].curtain, { opening_id: 'window', mode: 'pair' });
@@ -53,6 +61,14 @@ delete fixture.floors[0].items[0].curtain; fixture.floors[0].items[0].entity_id 
     const source = bound.floors[0].items[0];
     const sharedColor = (await import('../planner/furniture.js')).getCatalogStyle(source.style_id).materials.metal;
     bound.floors[0].items = ['pair', 'left', 'right'].map(mode => ({ ...structuredClone(source), id: mode, entity_id: `cover.${mode}`, curtain: { opening_id: 'window', mode }, color: sharedColor, pattern_id: 'checks', pattern_color: sharedColor }));
+    // The same reported cover position drives a roller blind and slatted coverings.
+    const blindModels = { roller: ['roller_blind', 'roller', { width: 1.3, depth: .09, height: 1.6 }],
+      venetian: ['venetian_blind', 'slats', { width: 1.3, depth: .08, height: 1.6 }],
+      shutter: ['louvered_shutter', 'slats', { width: .9, depth: .06, height: 1.5 }] };
+    bound.floors[0].items.push(...Object.entries(blindModels).map(([id, [model_id, mode, dimensions_m]], index) => ({
+      id, name: `Blind ${id}`, type: 'furniture', model_id, style_id: 'gallery_white', room: 'study',
+      position_m: { x: 1 + index * 1.2, y: .03, z: .2 }, dimensions_m, rotation_deg: 0,
+      entity_id: `cover.${id}`, notes: '', curtain: { opening_id: 'window', mode } })));
     fs.writeFileSync(path.join(temporary, 'project.json'), JSON.stringify(bound));
     const compiled = spawnSync(process.env.PYTHON || 'python3', ['scripts/build-planner-project.py', '--project', path.join(temporary, 'project.json'), '--output', path.join(temporary, 'build')], { cwd: root, encoding: 'utf8' });
     assert.equal(compiled.status, 0, compiled.stderr || compiled.stdout);
@@ -61,7 +77,7 @@ delete fixture.floors[0].items[0].curtain; fixture.floors[0].items[0].entity_id 
     let html = fs.readFileSync(path.join(temporary, 'build/ground/index.html'), 'utf8');
     // Read-only instrumentation exposes the actual meshes built by production
     // batching; state still enters through the ordinary authenticated port.
-    html = html.replace('window.floorplan={model,', 'window.floorplan={model,get curtainGeometry(){return Object.fromEntries([...objectsById].map(([id,object])=>[id,object.children.filter(mesh=>mesh.isMesh).map(mesh=>({fabric:!!mesh.userData.curtainFabric,panel:mesh.userData.curtainPanel,positions:Array.from(mesh.geometry.attributes.position.array)}))]))},')
+    html = html.replace('window.floorplan={model,', 'window.floorplan={model,get curtainGeometry(){return Object.fromEntries([...objectsById].map(([id,object])=>[id,object.children.filter(mesh=>mesh.isMesh).map(mesh=>({fabric:!!mesh.userData.curtainFabric,panel:mesh.userData.curtainPanel,blindFabric:!!mesh.userData.blindFabric,blindHem:!!mesh.userData.blindHem,blindSlat:!!mesh.userData.blindSlat,positions:Array.from(mesh.geometry.attributes.position.array)}))]))},')
       .replace('<head>', '<head><script>window.__HOME_FLOORPLAN_EMBED__=true;</script>');
     await page.goto(origin + '/host');
     await page.evaluate(html => { const frame = document.createElement('iframe'); frame.sandbox = 'allow-scripts'; frame.srcdoc = html; document.body.append(frame); }, html);
@@ -79,8 +95,9 @@ delete fixture.floors[0].items[0].curtain; fixture.floors[0].items[0].entity_id 
     }, model.inventory);
     await page.waitForFunction(() => messages.some(message => message.type === 'model_config'));
     const publish = async (position, remembered = false) => {
-      await page.evaluate(({ position, remembered }) => channel.postMessage({ type: 'states', connected: true, states: Object.fromEntries(['pair', 'left', 'right'].map(mode => [`cover.${mode}`, { state: remembered ? 'unavailable' : position === 0 ? 'closed' : 'open', cover: remembered ? { last_known: { position }, supported_features: 15 } : { current_position: position, supported_features: 15 } }])) }), { position, remembered });
-      await viewer.waitForFunction(expected => document.querySelector('[data-home-device="pair"]')?.getAttribute('aria-label')?.includes(expected), `${remembered ? 'last known ' : 'HA reports '}${position}%`);
+      await page.evaluate(({ position, remembered }) => channel.postMessage({ type: 'states', connected: true, states: Object.fromEntries(['pair', 'left', 'right', 'roller', 'venetian', 'shutter'].map(id => [`cover.${id}`, { state: remembered ? 'unavailable' : position === 0 ? 'closed' : 'open', cover: remembered ? { last_known: { position }, supported_features: 15 } : { current_position: position, supported_features: 15 } }])) }), { position, remembered });
+      for (const id of ['pair', 'roller'])
+        await viewer.waitForFunction(([id, expected]) => document.querySelector(`[data-home-device="${id}"]`)?.getAttribute('aria-label')?.includes(expected), [id, `${remembered ? 'last known ' : 'HA reports '}${position}%`]);
       return viewer.evaluate(() => floorplan.curtainGeometry);
     };
     const closed = await publish(0), half = await publish(50), open = await publish(100);
@@ -95,11 +112,26 @@ delete fixture.floors[0].items[0].curtain; fixture.floors[0].items[0].entity_id 
       if (mode === 'left') assert(Math.max(...c) < 0);
       if (mode === 'right') assert(Math.min(...c) > 0);
     }
+    for (const id of ['roller', 'venetian', 'shutter']) {
+      const moving = data => data[id].filter(mesh => mesh.blindFabric || mesh.blindHem || mesh.blindSlat);
+      const frame = data => data[id].filter(mesh => !mesh.blindFabric && !mesh.blindHem && !mesh.blindSlat);
+      assert(moving(closed).length > 0, `${id} has cover-driven parts`);
+      assert.deepEqual(frame(closed), frame(open), `${id} headrail or frame batches stay fixed`);
+      assert.notDeepEqual(moving(closed), moving(open), `${id} follows the reported position`);
+      assert.deepEqual(moving(await publish(0)), moving(closed), `${id} roundtrips without deformation drift`);
+    }
+    const vertical = (data, flag) => data.roller.filter(mesh => mesh[flag]).flatMap(mesh => mesh.positions.filter((_, index) => index % 3 === 1));
+    assert(Math.min(...vertical(open, 'blindFabric')) > Math.min(...vertical(closed, 'blindFabric')) + .5, 'The roller fabric rolls up from the sill');
+    assert(Math.abs(Math.max(...vertical(open, 'blindHem')) - Math.min(...vertical(open, 'blindFabric'))) < .02, 'The hem bar reaches the fabric edge');
+    for (const id of ['venetian', 'shutter']) {
+      const slatHeight = data => data[id].filter(mesh => mesh.blindSlat).map(mesh => { const ys = mesh.positions.filter((_, index) => index % 3 === 1); return Math.max(...ys) - Math.min(...ys); });
+      assert(slatHeight(closed).every((height, index) => height > slatHeight(open)[index]), `${id} louvres tilt closed`);
+    }
     assert.deepEqual(await publish(50, true), half, 'Last known cover position uses the same geometry');
     assert.deepEqual(await publish(0), closed, 'State roundtrips have no deformation drift');
     assert.deepEqual(await page.evaluate(() => messages.filter(message => ['curtain_command', 'toggle', 'media_command'].includes(message.type))), []);
     assert.deepEqual(errors, []); assert.deepEqual(external, []);
-    console.log('Curtain browser passed: explicit inspector binding, alignment/Undo, cover-only validation, exported metadata, production fabric batching, live and remembered positions, fixed rails, no commands.');
+    console.log('Curtain browser passed: explicit inspector binding, alignment/Undo, cover-only validation, exported metadata, production fabric and blind batching, roller retraction, louvre tilt, live and remembered positions, fixed rails and frames, no commands.');
   } finally {
     await browser?.close(); if (server) await new Promise(resolve => server.close(resolve)); fs.rmSync(temporary, { recursive: true, force: true });
   }

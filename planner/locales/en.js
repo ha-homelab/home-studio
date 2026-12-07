@@ -516,6 +516,8 @@ export default {
   "model.curtain_pair_open": "Open curtain pair with tiebacks",
   "model.curtain_pair_closed": "Full closed curtain pair",
   "model.roller_blind": "Partly lowered roller blind",
+  "model.venetian_blind": "Venetian blind with tilted slats",
+  "model.louvered_shutter": "Louvered window shutter",
   "model.coat_tree": "Branching coat tree",
   "model.shoe_storage_bench": "Cushioned shoe storage bench",
   "model.folding_room_screen": "Three-panel fabric room screen",

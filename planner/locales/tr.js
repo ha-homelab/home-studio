@@ -219,6 +219,8 @@ export default {
   "model.curtain_pair_open": "Bağlı açık perde çifti",
   "model.curtain_pair_closed": "Tam kapalı perde çifti",
   "model.roller_blind": "Kısmen indirilmiş stor perde",
+  "model.venetian_blind": "Venetian blind with tilted slats",
+  "model.louvered_shutter": "Louvered window shutter",
   "model.coat_tree": "Dallı ayaklı askılık",
   "model.shoe_storage_bench": "Minderli ayakkabılık bankı",
   "model.folding_room_screen": "Üç panelli kumaş paravan",

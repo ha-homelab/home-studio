@@ -516,6 +516,8 @@ export default {
   "model.curtain_pair_open": "Đôi rèm mở có dây buộc",
   "model.curtain_pair_closed": "Đôi rèm khép hoàn toàn",
   "model.roller_blind": "Rèm cuốn hạ một phần",
+  "model.venetian_blind": "Venetian blind with tilted slats",
+  "model.louvered_shutter": "Louvered window shutter",
   "model.coat_tree": "Cây treo áo phân nhánh",
   "model.shoe_storage_bench": "Ghế băng chứa giày có đệm",
   "model.folding_room_screen": "Bình phong vải ba tấm",

@@ -146,10 +146,14 @@ function inventoryMaterialBatches(asset, dimensions, materials, textures) {
     // A moving rotor cannot share geometry with its stationary housing, even
     // when both use the same finish and cached texture channels.
     const fanRotor = !!asset.device_animation?.rotor && part.fan_rotor === true;
-    const key = (surfaceFinish || '') + '|' + part.material + '|' + (fanRotor ? 'fan_rotor' : part.curtain_fabric ? part.curtain_panel : 'fixed') + '|' + JSON.stringify([Object.entries(mapped?.channels||{}).map(([k,t])=>[k,t.uuid]),mapped?.normalScale,mapped?.aoStrength,mapped?.albedoTint]);
+    // Independently moving blind parts cannot share a batch with the frame, and
+    // each slat keeps its own pivot, so it cannot share one with another slat.
+    const blindRole = part.blind_fabric ? 'blind_fabric' : part.blind_hem ? 'blind_hem' : part.blind_slat ? 'blind_slat' : '';
+    const key = (surfaceFinish || '') + '|' + part.material + '|' + (fanRotor ? 'fan_rotor' : part.curtain_fabric ? part.curtain_panel : 'fixed') + '|' + blindRole + (blindRole ? '|' + part.name : '') + '|' + JSON.stringify([Object.entries(mapped?.channels||{}).map(([k,t])=>[k,t.uuid]),mapped?.normalScale,mapped?.aoStrength,mapped?.albedoTint]);
     let batch = batches.get(key);
     if (!batch) {
       batch = {material:part.material, surfaceFinish, fanRotor, curtainFabric:part.curtain_fabric === true, curtainPanel:part.curtain_panel,
+        blindFabric:part.blind_fabric === true, blindHem:part.blind_hem === true, blindSlat:part.blind_slat === true,
         vertices:[], normals:[], indices:[], uv:[], texture:mapped?.texture, mapped};
       batches.set(key, batch);
     }

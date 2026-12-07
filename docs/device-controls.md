@@ -21,7 +21,7 @@ and publish. Existing portable deployments can rebuild and reinstall instead.
 | Switches and fan speed | `switch.example`, `fan.example` | Quick toggle remains available; **Details** opens the controls supplied by that integration. |
 | Music, volume and track navigation | `media_player.speaker` on an appliance/furniture object | Hover, keyboard-focus or tap the marker for a compact audio remote. A separate button opens HA's full controls. |
 | A television | `media_player.television` on a TV object | Press and hold for HA's native media dialog. Existing artwork and configured screenshot previews remain available. |
-| Blinds, shutters and curtains | `cover.example` | Existing click controls and remembered-position support remain; press and hold opens the native HA dialog. |
+| Blinds, shutters and curtains | `cover.example` | Existing click controls and remembered-position support remain; press and hold opens the native HA dialog. A catalog curtain, roller blind, Venetian blind or louvered shutter bound to a window follows the reported or last known position. |
 | Room temperature or thermostat | `sensor.temperature`, `climate.example` | Show the reading, or current/target temperature and HVAC activity. Native thermostat settings open in HA. |
 | Humidity, power, energy, air quality or battery | `sensor.example` | Show the reported value and unit on the device card. Negative measurements remain valid. |
 | Door, window, leak, smoke or equipment problem | `binary_sensor.example` | Show a device-class-specific state such as Open/Closed, Wet/Dry or Detected/Clear. |
