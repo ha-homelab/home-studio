@@ -788,7 +788,7 @@ class HomeFloorplanPanel extends HTMLElement {
         ...(vacuumEntities.has(id) ? projectVacuumBattery(state, attributes) : {}),
         ...(this.moduleEntities?.has(id) ? {modules:{summary:typeof attributes.module_summary==='string'?attributes.module_summary.slice(0,200):'',details:typeof attributes.module_details==='string'?attributes.module_details.slice(0,16000):'',...Object.fromEntries(['expires_at_ms','snapshot_at_ms','fresh_count'].map(key=>[key,Number.isSafeInteger(attributes['module_'+key])&&attributes['module_'+key]>=(key==='fresh_count'?0:1)?attributes['module_'+key]:null]))}} : {}),
         ...(id === 'sun.sun' ? {sun:{elevation:attributes.elevation}} : {}),
-        ...(cover ? {cover:{current_position:attributes.current_position,supported_features:attributes.supported_features,restored:attributes.restored,last_known:this.curtains.memory[id],position_checked_at:this.curtains.checks?.[id],guard:guardId,power_on_at:powerOnAt,boot_seconds:this.curtains.boot_seconds}} : {}),
+        ...(cover ? {cover:{current_position:attributes.current_position,current_tilt_position:attributes.current_tilt_position,supported_features:attributes.supported_features,restored:attributes.restored,last_known:this.curtains.memory[id],position_checked_at:this.curtains.checks?.[id],guard:guardId,power_on_at:powerOnAt,boot_seconds:this.curtains.boot_seconds}} : {}),
         ...(id.startsWith('light.') ? {light:Object.fromEntries(
           ['brightness','color_mode','rgb_color','hs_color','xy_color','color_temp_kelvin','color_temp']
             .filter(key => attributes[key] !== undefined)
@@ -1294,7 +1294,7 @@ class HomeFloorplanPanel extends HTMLElement {
         if (generation !== this.generation || port !== this.port || account!==this._hass.user?.id || connection!==this._hass.connection || !this.canControl(id) || this._hass.connected===false) return;
         // The user may enable dry run after clicking but before dispatch.
         if (this.blockDeviceCommand(message,dryRunEpoch!==this.dryRunEpoch)) return;
-        if (curtain) await this._hass.callWS({type:'home_floorplan/curtain_command',entity_id:id,action:message.action,...(message.action==='set_cover_position'?{position:message.position}:{})});
+        if (curtain) await this._hass.callWS({type:'home_floorplan/curtain_command',entity_id:id,action:message.action,...(message.action==='set_cover_position'?{position:message.position}:{}),...(message.action==='set_cover_tilt_position'?{tilt_position:message.tilt_position}:{})});
         else await this._hass.callService(domain, tvPower ? message.action : 'toggle', {entity_id:id});
         result(true);
       })

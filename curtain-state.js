@@ -14,9 +14,13 @@ function deriveCurtainStatus(entity, states, now=Date.now()) {
   const reported=ready&&Number.isFinite(current)&&current>=0&&current<=100;
   const remembered=cover.last_known?.position;
   const position=reported?current:Number.isFinite(remembered)&&remembered>=0&&remembered<=100?remembered:null;
+  // Tilt is a second reported axis: 0 closes the louvres, 100 leaves them flat.
+  // Only covers that advertise the HA feature and a fresh percentage qualify.
+  const tiltSupported=!!(cover.supported_features&128),reportedTilt=ready&&tiltSupported&&
+    Number.isFinite(cover.current_tilt_position)&&cover.current_tilt_position>=0&&cover.current_tilt_position<=100;
   const checked=Date.parse(cover.position_checked_at);
   const userChecked=!poweredOff&&Number.isFinite(checked)&&(!Number.isFinite(turnedOn)||checked>=turnedOn);
-  return {position:Number.isFinite(position)?position:null,ready,seconds,poweredOff,remembered:!reported,
+  return {position:Number.isFinite(position)?position:null,tilt:reportedTilt?cover.current_tilt_position:null,tiltSupported,ready,seconds,poweredOff,remembered:!reported,
     checkedAt:userChecked?cover.position_checked_at:null,
     accuracy:userChecked?'User check recorded':Number.isFinite(turnedOn)||poweredOff?'Position accuracy unverified after power loss':'Position accuracy not physically verified',
     description:seconds?`Starting · ${seconds}s`:poweredOff?'Power off':!ready?(Number.isFinite(turnedOn)?'0s · Waiting for device':'Waiting for device'):!reported?'Position not reported':null,
@@ -62,7 +66,7 @@ function updateCatalogCurtainFabric(object,spec,position,lo,hi){
 // fabric (and hem bar) into a zero-height plane, and gathered slats keep a gap
 // wider than their own projected thickness so they cannot intersect.
 const BLIND_ROLL=.07,BLIND_SLAT_GAP=1.05;
-function updateBlindFabric(object, item, position) {
+function updateBlindFabric(object, item, position, tilt) {
   if(!object||!Number.isFinite(position)||position<0||position>100)return null;
   const moving=object.children.filter(mesh=>mesh.isMesh&&(mesh.userData.blindFabric||mesh.userData.blindHem||mesh.userData.blindSlat));
   if(!moving.length)return null;
@@ -96,7 +100,11 @@ function updateBlindFabric(object, item, position) {
   if(slats.length){
     const order=slats.map(mesh=>{const [lo,hi]=bounds(mesh);return {mesh,center:(lo[1]+hi[1])/2,thickness:hi[1]-lo[1],depth:(hi[2]-lo[2])*depth/height};})
       .sort((a,b)=>b.center-a.center);
-    const top=order[0].center+order[0].thickness/2,angle=(1-openness)*Math.PI*.44,cos=Math.cos(angle),sin=Math.sin(angle);
+    // A reported tilt owns the louvre angle; without one the position still
+    // tilts them, matching the earlier behaviour.
+    const top=order[0].center+order[0].thickness/2,
+      tiltOpen=Number.isFinite(tilt)&&tilt>=0&&tilt<=100?tilt/100:openness,
+      angle=(1-tiltOpen)*Math.PI*.44,cos=Math.cos(angle),sin=Math.sin(angle);
     const projected=Math.max(...order.map(slat=>Math.abs(slat.thickness*cos)+Math.abs(slat.depth*sin)));
     const pitch=Math.max(projected*BLIND_SLAT_GAP,order[0].thickness*BLIND_SLAT_GAP);
     let target=top-order[0].thickness/2;
@@ -123,9 +131,9 @@ function updateBlindFabric(object, item, position) {
 }
 
 // Deform fabric only. Rails remain fixed, even when the user has moved/rotated an object.
-function updateCurtainFabric(object, item, spec, position, openings, original) {
+function updateCurtainFabric(object, item, spec, position, openings, original, tilt) {
   if(!object||!spec||!Number.isFinite(position)||position<0||position>100)return null;
-  if(spec.mode==='roller'||spec.mode==='slats')return updateBlindFabric(object,item,position);
+  if(spec.mode==='roller'||spec.mode==='slats')return updateBlindFabric(object,item,position,tilt);
   const reference=original||item,angle=reference.rotation_deg*Math.PI/180;
   const xs=openings.filter(o=>spec.openings.includes(o.id)).flatMap(o=>{
     const [x0,z0,x1,z1]=o.rect;
