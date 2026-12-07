@@ -33,9 +33,11 @@ Undo restores both the binding and the alignment made when selecting a window.
 
 Each design moves only the parts its mechanism has. A curtain pair slides its
 fabric and pattern while the rail stays fixed. A roller blind retracts the
-fabric toward its headrail and carries the hem bar with its lower edge. A
+fabric toward its headrail and carries the hem bar with its lower edge; at 100%
+open it keeps a short roll at the headrail instead of collapsing into a line. A
 Venetian blind or louvered shutter tilts its slats as it closes and gathers them
-toward the headrail as it opens; the frame and headrail stay fixed. Other
+toward the headrail as it opens, stacked with a gap so they never intersect; the
+frame and headrail stay fixed. Other
 catalog objects remain decorative and are never stretched into a covering.
 The state-driven geometry is a visualization, not a physical position sensor or
 proof of calibration. Existing cover controls retain their normal permissions.

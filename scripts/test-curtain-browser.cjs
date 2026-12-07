@@ -77,7 +77,7 @@ delete fixture.floors[0].items[0].curtain; fixture.floors[0].items[0].entity_id 
     let html = fs.readFileSync(path.join(temporary, 'build/ground/index.html'), 'utf8');
     // Read-only instrumentation exposes the actual meshes built by production
     // batching; state still enters through the ordinary authenticated port.
-    html = html.replace('window.floorplan={model,', 'window.floorplan={model,get curtainGeometry(){return Object.fromEntries([...objectsById].map(([id,object])=>[id,object.children.filter(mesh=>mesh.isMesh).map(mesh=>({fabric:!!mesh.userData.curtainFabric,panel:mesh.userData.curtainPanel,blindFabric:!!mesh.userData.blindFabric,blindHem:!!mesh.userData.blindHem,blindSlat:!!mesh.userData.blindSlat,positions:Array.from(mesh.geometry.attributes.position.array)}))]))},')
+    html = html.replace('window.floorplan={model,', 'window.floorplan={model,get curtainGeometry(){return Object.fromEntries([...objectsById].map(([id,object])=>[id,object.children.filter(mesh=>mesh.isMesh).map(mesh=>({fabric:!!mesh.userData.curtainFabric,panel:mesh.userData.curtainPanel,blindFabric:!!mesh.userData.blindFabric,blindHem:!!mesh.userData.blindHem,blindSlat:!!mesh.userData.blindSlat,positions:Array.from(mesh.geometry.attributes.position.array),normal:Array.from(mesh.geometry.attributes.normal.array),index:mesh.geometry.index?Array.from(mesh.geometry.index.array):[...Array(mesh.geometry.attributes.position.count).keys()]}))]))},')
       .replace('<head>', '<head><script>window.__HOME_FLOORPLAN_EMBED__=true;</script>');
     await page.goto(origin + '/host');
     await page.evaluate(html => { const frame = document.createElement('iframe'); frame.sandbox = 'allow-scripts'; frame.srcdoc = html; document.body.append(frame); }, html);
@@ -126,6 +126,34 @@ delete fixture.floors[0].items[0].curtain; fixture.floors[0].items[0].entity_id 
     for (const id of ['venetian', 'shutter']) {
       const slatHeight = data => data[id].filter(mesh => mesh.blindSlat).map(mesh => { const ys = mesh.positions.filter((_, index) => index % 3 === 1); return Math.max(...ys) - Math.min(...ys); });
       assert(slatHeight(closed).every((height, index) => height > slatHeight(open)[index]), `${id} louvres tilt closed`);
+    }
+    // Extreme positions keep every moving part a closed solid: a fully raised
+    // roller keeps its roll and hem thickness, and gathered slats stack with a
+    // gap instead of collapsing or intersecting each other.
+    const movingParts = (data, id) => data[id].filter(mesh => mesh.blindFabric || mesh.blindHem || mesh.blindSlat);
+    const height = mesh => Math.max(...mesh.positions.filter((_, index) => index % 3 === 1)) - Math.min(...mesh.positions.filter((_, index) => index % 3 === 1));
+    const degenerate = mesh => {
+      let count = 0;
+      for (let index = 0; index < mesh.index.length; index += 3) {
+        const point = offset => mesh.positions.slice(mesh.index[index + offset] * 3, mesh.index[index + offset] * 3 + 3);
+        const [a, b, c] = [point(0), point(1), point(2)];
+        const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        if (Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2 < 1e-9) count++;
+      }
+      return count;
+    };
+    for (const [position, data] of [[0, closed], [50, half], [100, open]]) for (const id of ['roller', 'venetian', 'shutter']) for (const mesh of movingParts(data, id)) {
+      assert(mesh.positions.every(Number.isFinite) && mesh.normal.every(Number.isFinite), `${id} stays finite at ${position}%`);
+      assert.equal(degenerate(mesh), 0, `${id} keeps every triangle solid at ${position}%`);
+      assert(height(mesh) > .005, `${id} keeps a visible thickness at ${position}%`);
+    }
+    const rollerFabric = data => data.roller.filter(mesh => mesh.blindFabric), rollerHem = data => data.roller.filter(mesh => mesh.blindHem);
+    assert(height(rollerFabric(open)[0]) > .05, 'A fully raised roller keeps a roll at the headrail');
+    assert(height(rollerFabric(open)[0]) < height(rollerFabric(closed)[0]) / 4, 'The raised roll is a fraction of the lowered drop');
+    assert(Math.abs(height(rollerHem(open)[0]) - height(rollerHem(closed)[0])) < 1e-6, 'The hem bar keeps its size instead of flattening');
+    for (const id of ['venetian', 'shutter']) for (const [position, data] of [[50, half], [100, open]]) {
+      const slats = data[id].filter(mesh => mesh.blindSlat).map(mesh => ({ top: Math.max(...mesh.positions.filter((_, index) => index % 3 === 1)), bottom: Math.min(...mesh.positions.filter((_, index) => index % 3 === 1)) })).sort((a, b) => b.bottom - a.bottom);
+      for (let index = 1; index < slats.length; index++) assert(slats[index].top <= slats[index - 1].bottom + 1e-9, `${id} gathers without intersecting slats at ${position}%`);
     }
     assert.deepEqual(await publish(50, true), half, 'Last known cover position uses the same geometry');
     assert.deepEqual(await publish(0), closed, 'State roundtrips have no deformation drift');

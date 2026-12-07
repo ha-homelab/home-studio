@@ -12,6 +12,9 @@
   `cover.*` entity and curtain controls, and a design rejects a movement it does
   not have. The reported 0% (closed) and 100% (open) positions are exact, a
   remembered position renders identically, and frames and headrails stay fixed.
+  At 100% a roller blind keeps a short roll at its headrail instead of
+  collapsing into a line, and gathered slats stack with a gap so they never
+  intersect.
   Generated homes whose saved viewer lacks the blind pass are refused with the
   existing `unsupported_curtain_runtime` code instead of publishing a static
   covering.
