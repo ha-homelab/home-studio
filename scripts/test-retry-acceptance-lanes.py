@@ -214,7 +214,6 @@ class RefusalTests(unittest.TestCase):
         self.assertIn('are required to request a lost runner again', output.getvalue())
 
     def test_the_documented_total_must_allow_one_attempt(self):
-        api = FakeAPI([lost(MAC['name'])])
         output = io.StringIO()
         with unittest.mock.patch.dict(os.environ, {'GITHUB_REPOSITORY': 'owner/repo',
                                                    'GITHUB_TOKEN': 'token'}), \
