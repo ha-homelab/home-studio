@@ -193,9 +193,38 @@ async function exercise(engine, origin) {
     // Rendering never commands a device; the tilt control only appears for a
     // slatted cover whose entity advertises set_cover_tilt_position.
     await publish(0, false, 50);
+    // The tilt row must survive the common desktop viewport: the label, its
+    // percentage and the slider stay stacked without colliding or clipping.
+    await page.setViewportSize({ width: 1440, height: 900 });
     await viewer.locator('[data-home-device="venetian"]').click();
     await viewer.locator('#curtainDialog').waitFor();
     assert.equal(await viewer.locator('#curtainTiltControls').isVisible(), true, 'A slatted cover offers a tilt control');
+    await viewer.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const tiltLayout = await viewer.evaluate(() => {
+      const box = element => { const rect = element.getBoundingClientRect(); return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height }; };
+      // Text boxes come from a Range: an inline label and its floated output
+      // report no client box of their own, but their line boxes are exact.
+      const text = element => { const range = document.createRange(); range.selectNodeContents(element); return { ...box({ getBoundingClientRect: () => range.getBoundingClientRect() }), lines: [...range.getClientRects()].filter(rect => rect.width || rect.height).length }; };
+      const dialog = document.getElementById('curtainDialog'), label = dialog.querySelector('label[for="curtainTilt"]');
+      return { viewport: { width: innerWidth, height: innerHeight }, dialog: box(dialog), dialogClientWidth: dialog.clientWidth, dialogScrollWidth: dialog.scrollWidth,
+        label: box(label), caption: text(label.querySelector('span')), percent: text(document.getElementById('curtainTiltPercent')),
+        percentText: document.getElementById('curtainTiltPercent').textContent, slider: box(document.getElementById('curtainTilt')) };
+    });
+    const layoutDetail = JSON.stringify(tiltLayout);
+    assert.deepEqual(tiltLayout.viewport, { width: 1440, height: 900 }, `The tilt row is measured at the desktop viewport: ${layoutDetail}`);
+    assert.equal(tiltLayout.percentText, '50%', `The tilt row shows the reported percentage: ${layoutDetail}`);
+    assert.equal(tiltLayout.dialogScrollWidth, tiltLayout.dialogClientWidth, `The tilt row adds no horizontal overflow: ${layoutDetail}`);
+    assert(tiltLayout.caption.width > 0 && tiltLayout.percent.width > 0, `Both tilt labels are rendered: ${layoutDetail}`);
+    assert.equal(tiltLayout.caption.lines, 1, `The tilt word stays on one line: ${layoutDetail}`);
+    assert.equal(tiltLayout.percent.lines, 1, `The tilt percentage stays on one line: ${layoutDetail}`);
+    assert(tiltLayout.caption.right <= tiltLayout.percent.left - 4, `The tilt word and its percentage never touch: ${layoutDetail}`);
+    assert(Math.abs((tiltLayout.caption.top + tiltLayout.caption.bottom) / 2 - (tiltLayout.percent.top + tiltLayout.percent.bottom) / 2) <= 1, `The tilt word and its percentage share one line: ${layoutDetail}`);
+    assert(tiltLayout.label.height <= tiltLayout.caption.height * 1.5, `The tilt label row does not wrap: ${layoutDetail}`);
+    assert(tiltLayout.slider.top >= tiltLayout.label.bottom - .5, `The tilt slider sits below its label row: ${layoutDetail}`);
+    assert(!(tiltLayout.slider.left < tiltLayout.label.right && tiltLayout.label.left < tiltLayout.slider.right && tiltLayout.slider.top < tiltLayout.label.bottom && tiltLayout.label.top < tiltLayout.slider.bottom), `The tilt slider never overlaps its label row: ${layoutDetail}`);
+    assert(tiltLayout.slider.width > tiltLayout.dialogClientWidth * .6 && tiltLayout.slider.height > 0, `The tilt slider keeps its full width: ${layoutDetail}`);
+    assert(tiltLayout.slider.left >= tiltLayout.dialog.left && tiltLayout.slider.right <= tiltLayout.dialog.right, `The tilt slider stays inside the dialog: ${layoutDetail}`);
+    assert(tiltLayout.percent.right <= tiltLayout.dialog.right - 20 && tiltLayout.caption.left >= tiltLayout.dialog.left + 20, `The tilt row stays inside the dialog padding: ${layoutDetail}`);
     await viewer.locator('#curtainTilt').evaluate(input => { input.value = '35'; input.dispatchEvent(new Event('input', { bubbles: true })); });
     await viewer.locator('#curtainTiltPercent').filter({ hasText: '35%' }).waitFor();
     await viewer.locator('#curtainTiltApply').click();
@@ -204,12 +233,13 @@ async function exercise(engine, origin) {
     assert.equal(tiltCommand.entity_id, 'cover.venetian');
     assert.equal(tiltCommand.tilt_position, 35);
     await viewer.locator('#curtainDialog').evaluate(dialog => dialog.close());
+    await page.setViewportSize({ width: 1440, height: 1000 });
     await viewer.locator('[data-home-device="roller"]').click();
     await viewer.locator('#curtainDialog').waitFor();
     assert.equal(await viewer.locator('#curtainTiltControls').isVisible(), false, 'A roller blind has no louvres to tilt');
     await viewer.locator('#curtainDialog').evaluate(dialog => dialog.close());
     assert.deepEqual(errors, []); assert.deepEqual(external, []);
-    console.log(`Curtain browser passed in ${engine}: explicit inspector binding, alignment/Undo, cover-only validation, exported metadata, production fabric and blind batching, roller retraction, louvre tilt from position and reported tilt, live and remembered positions, fixed rails and frames, one tilt command and no other commands.`);
+    console.log(`Curtain browser passed in ${engine}: explicit inspector binding, alignment/Undo, cover-only validation, exported metadata, production fabric and blind batching, roller retraction, louvre tilt from position and reported tilt, live and remembered positions, fixed rails and frames, one tilt command and no other commands, and a 1440x900 tilt row that keeps the word, its percentage and the slider stacked without overlap.`);
   } finally {
     await browser?.close();
   }
