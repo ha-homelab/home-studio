@@ -102,7 +102,15 @@ def named_lanes(value):
 
 
 def index_jobs(lanes, jobs):
-    """Attach each recorded job to the one lane whose name it ends with."""
+    """Attach each recorded job to the one lane whose name it ends with.
+
+    A re-run repeats the lane inventory under a higher `run_attempt`, and the
+    jobs API lists every attempt. The latest attempt is the run's current
+    result, so it replaces an earlier attempt's job for the same lane: a lane
+    that a re-run collected after a lost attempt then records that pass instead
+    of two jobs nobody can attribute. Two jobs of one attempt still fail,
+    because no single result can be attributed to the lane.
+    """
     indexed = {lane['name']: [] for lane in lanes}
     for job in jobs:
         name = job.get('name') or ''
@@ -110,6 +118,14 @@ def index_jobs(lanes, jobs):
                   if name == lane['name'] or name.endswith(' / ' + lane['name'])]
         if owners:
             indexed[max(owners, key=len)].append(job)
+    for name, matches in indexed.items():
+        attempts = [job.get('run_attempt') for job in matches]
+        numbered = {attempt for attempt in attempts if isinstance(attempt, int)}
+        # Only a lane that recorded one job per attempt can be narrowed to its
+        # latest attempt; an unstated attempt is not the older one.
+        if len(matches) > 1 and len(numbered) > 1 and len(numbered) == len(attempts):
+            latest = max(numbered)
+            indexed[name] = [job for job in matches if job.get('run_attempt') == latest]
     return indexed
 
 

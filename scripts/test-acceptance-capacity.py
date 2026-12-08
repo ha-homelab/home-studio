@@ -150,6 +150,56 @@ class CapacityToleranceTests(unittest.TestCase):
         self.assertIn('no steps recorded but the job concluded success', outcome['failures'][0])
 
 
+class AttemptTests(unittest.TestCase):
+    """A re-run repeats every lane, so one attempt cannot hide another."""
+
+    def test_a_rerun_result_replaces_the_lost_earlier_attempt(self):
+        lanes = capacity.required_lanes()
+        lost = macos_lane(lanes)
+        jobs = [passing_job(lane['name']) for lane in lanes if lane is not lost]
+        jobs.append({**never_started(lost['name']), 'run_attempt': 1, 'id': 10})
+        recovered = {**passing_job(lost['name']), 'run_attempt': 2, 'id': 20}
+        outcome = capacity.evaluate(lanes, jobs + [recovered])
+        self.assertEqual(outcome['failures'], [])
+        self.assertEqual(outcome['capacity'], [])
+        self.assertEqual(len(outcome['passed']), 77)
+
+    def test_a_lane_lost_in_every_attempt_reports_one_capacity_loss(self):
+        lanes = capacity.required_lanes()
+        lost = macos_lane(lanes)
+        jobs = [passing_job(lane['name']) for lane in lanes if lane is not lost]
+        jobs += [{**never_started(lost['name']), 'run_attempt': attempt, 'id': attempt}
+                 for attempt in (1, 2, 3)]
+        outcome = capacity.evaluate(lanes, jobs)
+        self.assertEqual(outcome['failures'], [])
+        self.assertEqual([item['name'] for item in outcome['capacity']], [lost['name']])
+
+    def test_a_later_attempt_failure_is_not_replaced_by_an_earlier_pass(self):
+        lanes = capacity.required_lanes()[:1]
+        early = {**passing_job(lanes[0]['name']), 'run_attempt': 1, 'id': 10}
+        later = {**passing_job(lanes[0]['name']), 'run_attempt': 2, 'id': 20,
+                 'conclusion': 'failure',
+                 'steps': [{'name': 'Test both viewers and the 256-item planner',
+                            'conclusion': 'failure'}]}
+        outcome = capacity.evaluate(lanes, [early, later])
+        self.assertEqual(outcome['capacity'], [])
+        self.assertEqual(len(outcome['failures']), 1)
+
+    def test_two_jobs_of_one_attempt_are_still_ambiguous(self):
+        lanes = capacity.required_lanes()[:1]
+        jobs = [{**passing_job(lanes[0]['name']), 'run_attempt': 2, 'id': 10},
+                {**passing_job(lanes[0]['name']), 'run_attempt': 2, 'id': 20}]
+        self.assertEqual(len(capacity.index_jobs(lanes, jobs)[lanes[0]['name']]), 2)
+        self.assertIn('no single result can be attributed',
+                      capacity.evaluate(lanes, jobs)['failures'][0])
+
+    def test_a_job_without_an_attempt_is_not_narrowed(self):
+        lanes = capacity.required_lanes()[:1]
+        jobs = [{**passing_job(lanes[0]['name']), 'id': 10},
+                {**passing_job(lanes[0]['name']), 'run_attempt': 2, 'id': 20}]
+        self.assertEqual(len(capacity.index_jobs(lanes, jobs)[lanes[0]['name']]), 2)
+
+
 class RecordedFailureTests(unittest.TestCase):
     def test_failed_step_still_fails_the_verdict(self):
         lanes = capacity.required_lanes()
