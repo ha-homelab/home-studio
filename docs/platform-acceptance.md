@@ -858,6 +858,51 @@ the verdict now requires the recorded result, and masking a real Safari failure
 behind a passing job would only hide it. Any step that did not pass fails the
 weekly run as before.
 
+### Retrying a lost runner
+
+GitHub sometimes never provisions a hosted `macos-15` runner. The lane is then
+cancelled before its first step, it records 0 steps, and its `runner_name` stays
+empty. The run keeps that cancellation as its own conclusion: it concludes
+`failure` even when every lane that started passed and its `Acceptance verdict`
+job passed. Run 48159380271 measured that: `Browser (macos-15,
+chromium-156.0.8078.4-pw1.64.0-desktop)` was cancelled about 16 minutes after it
+was queued, and no step ran.
+
+`acceptance-acquisition.yml` therefore asks GitHub for the same runner again.
+It starts on the completion of a `Cross-platform acceptance` run, skips a run
+that concluded `success`, and runs `scripts/retry-acceptance-lanes.py` with
+`actions: write`. The script requests `rerun-failed-jobs` for that same run, so
+the same workflow, lane, browser pin, fixture and assertions run again; nothing
+is added, skipped or relaxed. GitHub does not document that this rerun includes
+a job that was cancelled before its first step, so the recorded behaviour is the
+basis for it, and a driver that cannot request the rerun exits 1 instead of
+reporting a pass.
+
+Only a capacity loss is retried: a required lane on a `macos-` host whose latest
+recorded job completed with no steps and concluded `cancelled` or `failure`.
+A lane that recorded a failing step is a real failure and is never retried, and
+no Windows or Linux lane is ever retried, because neither has the documented
+capacity constraint. Each run has one driver, keyed on its run id and never
+cancelled in progress, so two drivers cannot request the same rerun at once.
+The driver job has 300 minutes and the script has 16200 seconds.
+
+At most ten attempts are made, read from `run_attempt`. Each attempt has 1800
+seconds to record the lane's result, polled every 20 seconds. A throttle,
+gateway or dropped-connection answer is retried within the driver's budget.
+Once the attempts or the budget are spent the run keeps its red conclusion and
+the verdict's documented tolerance is unchanged; the driver ends with a warning
+and changes no acceptance result.
+
+A rerun repeats the whole lane inventory under a higher attempt number, and the
+jobs API lists every attempt. `scripts/acceptance-capacity.py` therefore reads
+one result per lane from the latest attempt, so a recovered lane records its
+pass instead of leaving two jobs nobody can attribute. Two jobs of the same
+attempt still fail.
+
+A `workflow_run` workflow is read from the default branch, so the driver takes
+effect only after it is merged there. It changes no tier, lane, browser pin,
+assertion or deadline.
+
 Artifact names are unique across the full tier's 74 browser jobs. A replacement can change
 the artifact ID and ZIP digest, so collectors must bind the final completed
 job's current API artifact and digest rather than an early provisional upload.

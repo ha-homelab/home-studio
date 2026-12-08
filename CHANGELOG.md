@@ -56,6 +56,13 @@ polling interval within the ten minutes it has to find the run, instead of
 failing the gate on the first temporary error. A refused dispatch, an
 unparseable response and a spent budget still fail closed; no lane, test case,
 deadline or browser pin changes.
+- A hosted `macos-15` lane whose runner was never provisioned is retried in the
+same acceptance run, up to ten attempts, instead of leaving the run red while
+every lane that started passed. A driver asks GitHub for `rerun-failed-jobs` on
+that run, so the unchanged workflow requests the runner again, and the verdict
+reads one result per lane from the latest attempt. A lane that recorded a
+failing step is never retried, and no lane, browser pin, assertion or deadline
+changes.
 
 ## [1.5.0] - Door hinge side and opening direction
 
