@@ -231,11 +231,11 @@ async function exercise(engine, origin) {
       assert.equal(row.caption.lines, 1, `The ${locale} tilt word stays on one line: ${detail}`);
       assert.equal(row.percent.lines, 1, `The ${locale} tilt percentage stays on one line: ${detail}`);
       assert(Math.max(row.caption.left, row.percent.left) - Math.min(row.caption.right, row.percent.right) >= 4, `The ${locale} tilt word and its percentage never touch: ${detail}`);
-      // Scripts differ in glyph ascent and descent, so boxes on one baseline
-      // can have different heights (Bengali above a Latin percentage), and a
-      // float uses its own font's line box. Within 2px they still share a line.
-      const centreSkew = Math.abs((row.caption.top + row.caption.bottom) / 2 - (row.percent.top + row.percent.bottom) / 2), metricSkew = Math.abs(row.caption.height - row.percent.height) / 2;
-      assert(centreSkew <= Math.max(metricSkew + 1, 2), `The ${locale} tilt word and its percentage share one line: ${detail}`);
+      // Scripts differ in glyph ascent and descent, and a float keeps its own
+      // font's line box, so the two boxes can sit a few pixels apart on one
+      // line (Thai, Bengali); a wrapped percentage would not overlap at all.
+      const overlap = Math.min(row.caption.bottom, row.percent.bottom) - Math.max(row.caption.top, row.percent.top);
+      assert(overlap >= Math.min(row.caption.height, row.percent.height) * .5, `The ${locale} tilt word and its percentage share one line: ${detail}`);
       assert(row.label.height <= row.caption.height * 1.5, `The ${locale} tilt label row does not wrap: ${detail}`);
       assert(row.slider.top >= row.label.bottom - .5, `The ${locale} tilt slider sits below its label row: ${detail}`);
       assert(!(row.slider.left < row.label.right && row.label.left < row.slider.right && row.slider.top < row.label.bottom && row.label.top < row.slider.bottom), `The ${locale} tilt slider never overlaps its label row: ${detail}`);
