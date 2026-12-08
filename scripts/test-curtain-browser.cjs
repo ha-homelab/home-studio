@@ -4,7 +4,9 @@ const http = require('node:http'), { spawnSync } = require('node:child_process')
 const { browserLaunchOptions, loadPlaywright, selectedEngines, VIEWER_LOAD_BUDGET_MS } = require('./browser-stability-diagnostics.cjs');
 const root = path.resolve(__dirname, '..'), temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'curtain-browser-'));
 const locales = JSON.parse(fs.readFileSync(path.join(root, 'viewer-locales/index.json'), 'utf8'));
-const tiltCaptions = Object.fromEntries(locales.map(entry => [entry.code, JSON.parse(fs.readFileSync(path.join(root, 'viewer-locales', `${entry.code}.json`), 'utf8')).Tilt]));
+const dictionaries = Object.fromEntries(locales.map(entry => [entry.code, JSON.parse(fs.readFileSync(path.join(root, 'viewer-locales', `${entry.code}.json`), 'utf8'))]));
+const openCaptions = Object.fromEntries(locales.map(entry => [entry.code, dictionaries[entry.code].Open]));
+const tiltCaptions = Object.fromEntries(locales.map(entry => [entry.code, dictionaries[entry.code].Tilt]));
 const fixture = JSON.parse(spawnSync('node', ['scripts/test-curtain-authoring.mjs', '--fixture'], { cwd: root, encoding: 'utf8' }).stdout);
 delete fixture.floors[0].items[0].curtain; fixture.floors[0].items[0].entity_id = '';
 const engines = selectedEngines(process.env.CURTAIN_BROWSER_ENGINES || 'chromium,firefox,webkit');
@@ -195,54 +197,64 @@ async function exercise(engine, origin) {
     // Rendering never commands a device; the tilt control only appears for a
     // slatted cover whose entity advertises set_cover_tilt_position.
     await publish(0, false, 50);
-    // The tilt row must survive the common desktop viewport in every
+    // Both caption rows must survive the common desktop viewport in every
     // translation the build embeds: a long caption such as the Polish
     // "Kąt nachylenia" must stay on its line, and an RTL script must not put
     // the percentage over the word. The label, its percentage and the slider
-    // also stay stacked without colliding or clipping.
+    // also stay stacked without colliding or clipping, and the position row
+    // shares the tilt row's geometry and its RTL margin.
     await page.setViewportSize({ width: 1440, height: 900 });
     await viewer.locator('[data-home-device="venetian"]').click();
     await viewer.locator('#curtainDialog').waitFor();
     assert.equal(await viewer.locator('#curtainTiltControls').isVisible(), true, 'A slatted cover offers a tilt control');
     assert.equal(await viewer.locator('#viewerLanguage option').count(), locales.length, 'The viewer offers every embedded locale');
     assert(locales.some(entry => entry.dir === 'rtl'), 'The embedded locales include an RTL script');
-    const measureTiltRow = () => viewer.evaluate(() => {
+    // The position and tilt rows share one markup shape: a label holding a
+    // caption span and a right-floated output, with the range right below.
+    const measureRow = (labelId, percentId, sliderId) => viewer.evaluate(([labelId, percentId, sliderId]) => {
       const box = element => { const rect = element.getBoundingClientRect(); return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height }; };
       // Text boxes come from a Range: an inline label and its floated output
       // report no client box of their own, but their line boxes are exact.
       const text = element => { const range = document.createRange(); range.selectNodeContents(element); return { ...box({ getBoundingClientRect: () => range.getBoundingClientRect() }), lines: [...range.getClientRects()].filter(rect => rect.width || rect.height).length }; };
-      const dialog = document.getElementById('curtainDialog'), label = dialog.querySelector('label[for="curtainTilt"]'), caption = label.querySelector('span');
+      const dialog = document.getElementById('curtainDialog'), label = dialog.querySelector(`label[for="${labelId}"]`), caption = label.querySelector('span');
       return { lang: document.documentElement.lang, dir: document.documentElement.dir,
         viewport: { width: innerWidth, height: innerHeight }, dialog: box(dialog), dialogClientWidth: dialog.clientWidth, dialogScrollWidth: dialog.scrollWidth,
-        label: box(label), caption: text(caption), captionText: caption.textContent, percent: text(document.getElementById('curtainTiltPercent')),
-        percentText: document.getElementById('curtainTiltPercent').textContent, slider: box(document.getElementById('curtainTilt')) };
-    });
+        label: box(label), caption: text(caption), captionText: caption.textContent, percent: text(document.getElementById(percentId)),
+        percentText: document.getElementById(percentId).textContent, slider: box(document.getElementById(sliderId)) };
+    }, [labelId, percentId, sliderId]);
+    const measurePositionRow = () => measureRow('curtainPosition', 'curtainPercent', 'curtainPosition');
+    const measureTiltRow = () => measureRow('curtainTilt', 'curtainTiltPercent', 'curtainTilt');
     // The same geometry holds in LTR and RTL: the percentage is physically
     // floated to the right edge, so the word always ends left of it.
-    const checkTiltRow = (row, locale, direction, caption) => {
+    const checkRow = (row, locale, direction, caption, noun, percentage) => {
       const detail = `${locale} ${JSON.stringify(row)}`;
-      assert.deepEqual(row.viewport, { width: 1440, height: 900 }, `The ${locale} tilt row is measured at the desktop viewport: ${detail}`);
-      assert.equal(row.lang, locale, `The ${locale} tilt row uses its dictionary: ${detail}`);
-      assert.equal(row.dir, direction, `The ${locale} tilt row uses its writing direction: ${detail}`);
-      assert.equal(row.captionText, caption, `The ${locale} tilt word is translated: ${detail}`);
-      assert.equal(row.percentText, '50%', `The ${locale} tilt row shows the reported percentage: ${detail}`);
-      assert.equal(row.dialogScrollWidth, row.dialogClientWidth, `The ${locale} tilt row adds no horizontal overflow: ${detail}`);
-      assert(row.caption.width > 0 && row.percent.width > 0, `Both ${locale} tilt labels are rendered: ${detail}`);
-      assert.equal(row.caption.lines, 1, `The ${locale} tilt word stays on one line: ${detail}`);
-      assert.equal(row.percent.lines, 1, `The ${locale} tilt percentage stays on one line: ${detail}`);
-      assert(Math.max(row.caption.left, row.percent.left) - Math.min(row.caption.right, row.percent.right) >= 4, `The ${locale} tilt word and its percentage never touch: ${detail}`);
+      assert.deepEqual(row.viewport, { width: 1440, height: 900 }, `The ${locale} ${noun} row is measured at the desktop viewport: ${detail}`);
+      assert.equal(row.lang, locale, `The ${locale} ${noun} row uses its dictionary: ${detail}`);
+      assert.equal(row.dir, direction, `The ${locale} ${noun} row uses its writing direction: ${detail}`);
+      assert.equal(row.captionText, caption, `The ${locale} ${noun} word is translated: ${detail}`);
+      assert.equal(row.percentText, percentage, `The ${locale} ${noun} row shows the reported percentage: ${detail}`);
+      assert.equal(row.dialogScrollWidth, row.dialogClientWidth, `The ${locale} ${noun} row adds no horizontal overflow: ${detail}`);
+      assert(row.caption.width > 0 && row.percent.width > 0, `Both ${locale} ${noun} labels are rendered: ${detail}`);
+      assert.equal(row.caption.lines, 1, `The ${locale} ${noun} word stays on one line: ${detail}`);
+      assert.equal(row.percent.lines, 1, `The ${locale} ${noun} percentage stays on one line: ${detail}`);
+      assert(Math.max(row.caption.left, row.percent.left) - Math.min(row.caption.right, row.percent.right) >= 4, `The ${locale} ${noun} word and its percentage never touch: ${detail}`);
       // Scripts differ in glyph ascent and descent, and a float keeps its own
       // font's line box, so the two boxes can sit a few pixels apart on one
       // line (Thai, Bengali); a wrapped percentage would not overlap at all.
       const overlap = Math.min(row.caption.bottom, row.percent.bottom) - Math.max(row.caption.top, row.percent.top);
-      assert(overlap >= Math.min(row.caption.height, row.percent.height) * .5, `The ${locale} tilt word and its percentage share one line: ${detail}`);
-      assert(row.label.height <= row.caption.height * 1.5, `The ${locale} tilt label row does not wrap: ${detail}`);
-      assert(row.slider.top >= row.label.bottom - .5, `The ${locale} tilt slider sits below its label row: ${detail}`);
-      assert(!(row.slider.left < row.label.right && row.label.left < row.slider.right && row.slider.top < row.label.bottom && row.label.top < row.slider.bottom), `The ${locale} tilt slider never overlaps its label row: ${detail}`);
-      assert(row.slider.width > row.dialogClientWidth * .6 && row.slider.height > 0, `The ${locale} tilt slider keeps its full width: ${detail}`);
-      assert(row.slider.left >= row.dialog.left && row.slider.right <= row.dialog.right, `The ${locale} tilt slider stays inside the dialog: ${detail}`);
-      assert(row.caption.left >= row.dialog.left + 20 && row.caption.right <= row.dialog.right - 20, `The ${locale} tilt word stays inside the dialog padding: ${detail}`);
-      assert(row.percent.left >= row.dialog.left + 20 && row.percent.right <= row.dialog.right - 20, `The ${locale} tilt percentage stays inside the dialog padding: ${detail}`);
+      assert(overlap >= Math.min(row.caption.height, row.percent.height) * .5, `The ${locale} ${noun} word and its percentage share one line: ${detail}`);
+      assert(row.label.height <= row.caption.height * 1.5, `The ${locale} ${noun} label row does not wrap: ${detail}`);
+      assert(row.slider.top >= row.label.bottom - .5, `The ${locale} ${noun} slider sits below its label row: ${detail}`);
+      assert(!(row.slider.left < row.label.right && row.label.left < row.slider.right && row.slider.top < row.label.bottom && row.label.top < row.slider.bottom), `The ${locale} ${noun} slider never overlaps its label row: ${detail}`);
+      assert(row.slider.width > row.dialogClientWidth * .6 && row.slider.height > 0, `The ${locale} ${noun} slider keeps its full width: ${detail}`);
+      assert(row.slider.left >= row.dialog.left && row.slider.right <= row.dialog.right, `The ${locale} ${noun} slider stays inside the dialog: ${detail}`);
+      assert(row.caption.left >= row.dialog.left + 20 && row.caption.right <= row.dialog.right - 20, `The ${locale} ${noun} word stays inside the dialog padding: ${detail}`);
+      assert(row.percent.left >= row.dialog.left + 20 && row.percent.right <= row.dialog.right - 20, `The ${locale} ${noun} percentage stays inside the dialog padding: ${detail}`);
+    };
+    const checkRows = async (locale, direction) => {
+      // The dialog was opened on the cover published at 0% position and 50% tilt.
+      await checkRow(await measurePositionRow(), locale, direction, openCaptions[locale], 'position', '0%');
+      await checkRow(await measureTiltRow(), locale, direction, tiltCaptions[locale], 'tilt', '50%');
     };
     const useLocale = async code => {
       await viewer.evaluate(code => { const select = document.getElementById('viewerLanguage'); select.value = code; select.dispatchEvent(new Event('change', { bubbles: true })); }, code);
@@ -252,11 +264,11 @@ async function exercise(engine, origin) {
         await viewer.locator('#curtainDialog').waitFor();
       }
     };
-    await checkTiltRow(await measureTiltRow(), 'en', 'ltr', tiltCaptions.en);
+    await checkRows('en', 'ltr');
     for (const entry of locales) {
       if (entry.code === 'en') continue;
       await useLocale(entry.code);
-      await checkTiltRow(await measureTiltRow(), entry.code, entry.dir || 'ltr', tiltCaptions[entry.code]);
+      await checkRows(entry.code, entry.dir || 'ltr');
     }
     await useLocale('en');
     await viewer.locator('#curtainTilt').evaluate(input => { input.value = '35'; input.dispatchEvent(new Event('input', { bubbles: true })); });
@@ -273,7 +285,7 @@ async function exercise(engine, origin) {
     assert.equal(await viewer.locator('#curtainTiltControls').isVisible(), false, 'A roller blind has no louvres to tilt');
     await viewer.locator('#curtainDialog').evaluate(dialog => dialog.close());
     assert.deepEqual(errors, []); assert.deepEqual(external, []);
-    console.log(`Curtain browser passed in ${engine}: explicit inspector binding, alignment/Undo, cover-only validation, exported metadata, production fabric and blind batching, roller retraction, louvre tilt from position and reported tilt, live and remembered positions, fixed rails and frames, one tilt command and no other commands, and a 1440x900 tilt row that keeps the word, its percentage and the slider stacked without overlap in every embedded locale, including the long Polish caption and the RTL scripts.`);
+    console.log(`Curtain browser passed in ${engine}: explicit inspector binding, alignment/Undo, cover-only validation, exported metadata, production fabric and blind batching, roller retraction, louvre tilt from position and reported tilt, live and remembered positions, fixed rails and frames, one tilt command and no other commands, and 1440x900 position and tilt rows that keep the word, its percentage and the slider stacked without overlap in every embedded locale, including the long Polish tilt caption and the RTL scripts.`);
   } finally {
     await browser?.close();
   }
