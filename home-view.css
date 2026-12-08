@@ -56,6 +56,8 @@
 :is(#curtainDialog,#moduleDialog) .curtain-dismiss{position:absolute;right:12px;top:12px;padding:4px 10px}
 .curtain-actions{display:flex;gap:8px;margin:15px 0}.curtain-actions button{flex:1}
 #curtainPosition,#curtainTilt{display:block;width:100%;margin:16px 0}#curtainPercent,#curtainTiltPercent{float:right}
+/* An RTL line trims the collapsing space before a right float, so the value would sit against its caption; keep them apart in both scripts. */
+[dir="rtl"] :is(#curtainPercent,#curtainTiltPercent){margin-left:6px}
 #curtainTiltControls{margin-top:15px}
 #curtainStatus{color:#b8c8cd;min-height:2.5em}#curtainPower{width:100%}#curtainError{color:#ffbcaa}
 
