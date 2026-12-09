@@ -9,6 +9,8 @@ name: Retry lost acceptance runners
 # loss, and the driver asks GitHub for that same runner again by re-running the
 # failed jobs of the same run. A run started with the repository token raises no
 # `workflow_run` event, so the verdict starts this driver explicitly instead.
+# Each dispatch makes one attempt; the verdict of the attempt it starts starts
+# the next driver while a lane is still lost.
 # No lane, browser pin, assertion, fixture or deadline changes: the reviewed
 # matrix runs again unchanged.
 on:
@@ -29,9 +31,10 @@ jobs:
   retry:
     name: Re-acquire the macOS runners this run lost
     runs-on: ubuntu-24.04
-    # Ten attempts at the recorded queue wait plus one lane run stay inside this
-    # envelope, and the script also stops on its own budget before it is spent.
-    timeout-minutes: 300
+    # One attempt per dispatch: the request itself and the wait for GitHub to
+    # record the new attempt. The verdict of that attempt dispatches the next
+    # driver, so this job never waits for the whole chain.
+    timeout-minutes: 30
     permissions:
       contents: read
       actions: write
