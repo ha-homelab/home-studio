@@ -5,37 +5,406 @@ on:
 permissions:
   contents: read
 jobs:
-  package:
+  closed-contracts:
+    name: Closed worker synthetic contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install locked transport test dependencies
+        run: 'python3 -m pip install --require-hashes --only-binary=:all: -r requirements-closed-build.txt'
+      - name: Verify synthetic transport, upload admission and failure confidentiality
+        run: |
+          python3 scripts/test_closed_build.py
+          python3 scripts/test_closed_transport.py
+          python3 scripts/test_closed_upload_control.py
+          python3 scripts/test_closed_upload_control_v2.py
+          python3 scripts/test-closed-release-worker.py
+          python3 scripts/test-closed-release-transport.py
+      - name: Preload public toolchain
+        run: python3 scripts/closed_build.py --action prepare --prepared-root "$RUNNER_TEMP/closed-synthetic-public"
+      - name: Verify real unprivileged network-disabled container with fictional input
+        env:
+          CLOSED_DOCKER_TEST: '1'
+        run: python3 scripts/test_closed_build.py
+  native-core:
+    name: Native integration · Home Assistant Core
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Install pinned HA test runtime
+        run: python -m pip install -r requirements-ha-test.txt
+      - name: Verify real storage, registries, permissions and publication
+        run: python scripts/test-ha-core.py
+      - name: Verify geographic map storage and bounded tile transport
+        run: python scripts/test-ha-map.py
+      - name: Verify bounded vector metadata and tile transport
+        run: python scripts/test-ha-neighborhood.py
+      - name: Verify native AI authentication, session boundaries and cancellation
+        run: python scripts/test-ha-ai.py
+  # The matrix runs as its own dispatched run: a lane cancelled for lack of a
+  # runner would otherwise propagate to this job as a non-success result and
+  # keep the required gate red. This job starts that run for this exact commit,
+  # waits for it, and judges its recorded steps.
+  platforms:
+    name: Cross-platform acceptance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Check published sources and website
-        run: python3 scripts/validate-site.py
-      - name: Test archive validation, installation, backup and rollback
-        run: python3 scripts/test-install-home-assistant.py
-      - name: Build and install a fictional home in an isolated directory
-        run: python3 scripts/test-public-package.py
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - name: Start the isolated acceptance run for this commit
+        id: acceptance
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DISPATCH_REF: ${{ github.head_ref || github.ref_name }}
+          ACCEPTANCE_PR: ${{ github.event.pull_request.number }}
+        run: python3 scripts/start-acceptance-run.py --commit "$GITHUB_SHA" --tier core --output "$GITHUB_OUTPUT"
+      - name: Require a recorded result from every acceptance lane
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ACCEPTANCE_RUN_ID: ${{ steps.acceptance.outputs.run-id }}
+        run: python3 scripts/acceptance-capacity.py --run-id "$ACCEPTANCE_RUN_ID" --tier core --wait-timeout 6000 --cancel-decided-run
+  i18n:
+    name: Language switching and project preservation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '22'
+      - name: Install isolated language browser tools
+        timeout-minutes: 8
+        run: |
+          python3 scripts/prepare-ubuntu-apt.py
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Test language switching, right-to-left layout and project preservation
+        timeout-minutes: 6
+        env:
+          DEBUG: pw:browser
+        run: node scripts/test-i18n-browser.cjs
+  package:
+    runs-on: ${{ fromJSON((vars.CI_RUNNER_MODE == 'self-hosted' || vars.CI_RUNNER_MODE == 'k3s') && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))) && (vars.CI_RUNNER_LABELS || '[]') || '["ubuntu-latest"]') }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check Python common errors
+        run: |
+          python3 -m pip install ruff==0.14.0
+          python3 -m ruff check --select F --ignore-noqa scripts ai_companion
+      - name: Test strict download transport with synthetic certificate chains
+        run: |
+          python3 -m pip install -r requirements-tls-test.txt
+          python3 scripts/test-download-tls.py
+      - name: Check published sources and website
+        run: python3 scripts/validate-site.py
+      - name: Test native drafts, publication, package and permissions
+        run: |
+          python3 scripts/test-ha-project-metadata.py
+          node scripts/test-drawing-package.mjs
+          node scripts/test-documentation-model.mjs
+          node scripts/test-dialog-viewport.mjs
+          python3 scripts/test-ha-native.py
+          python3 scripts/test-ha-generated.py
+          python3 scripts/test-site-calibration.py
+          python3 scripts/test-runtime-upgrade.py
+          python3 scripts/test-blender-export.py
+          python3 scripts/test-curtain-authoring.py
+      - name: Test archive validation, installation, backup and rollback
+        run: python3 scripts/test-install-home-assistant.py
+      - name: Test ephemeral Intel runner preparation without system commands
+        run: python3 scripts/test-intel-macos-ci.py
+      - name: Build and install a fictional home in an isolated directory
+        run: python3 scripts/test-public-package.py
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '22'
+      - name: Verify camera tours and bounded local recording
+        run: node --test scripts/test-camera-tour.mjs scripts/test-camera-tour-recording.mjs scripts/test-camera-tour-session-contract.mjs scripts/test-camera-tour-hosts.cjs
+      - name: Verify geographic map math
+        run: node scripts/test-map-scene.cjs --unit-only
+      - name: Verify site geometry, compilation and isolated AI drafts
+        run: |
+          node scripts/test-site-model.mjs
+          node --test scripts/test-site-map-underlay.mjs
+          python3 scripts/test-site-compiler.py
+          node scripts/test-ai-site.mjs
+      - name: Replay fuzz regression inputs without mutation campaigns
+        run: node --test fuzz/*.test.mjs
+      - name: Run bundled CPU regressions from the extracted public source ZIP
+        run: python3 scripts/test_source_replay.py
+      - name: Test compact viewer locale encoding and rendered source size
+        run: python3 scripts/test-viewer-locales.py
+      - name: Check generated catalog and furniture export parity
+        run: |
+          python3 scripts/generate-furniture-catalog.py --check
+          python3 scripts/test-furniture.py
+          python3 scripts/test-furniture-profiles.py
+          python3 scripts/test-furniture-patterns.py
+          node scripts/test-furniture-patterns.mjs
+          python3 scripts/test-fixture-animation.py
+          node scripts/test-fixture-animation.cjs
+          python3 scripts/test-inventory-appearance.py
+          node --test scripts/test-inventory-appearance.cjs
+          python3 scripts/test-material-textures.py
+          python3 scripts/test-pbr-materials.py
+          python3 scripts/test-physical-exports.py
+          PBR_SKIP_BROWSER=1 node scripts/test-pbr-materials.cjs
+      - name: Check localized guides, wiki links and vector diagrams
+        run: |
+          python3 scripts/test-docs.py
+          python3 scripts/validate-docs.py
+      - name: Check translation coverage and placeholders
+        run: |
+          python3 scripts/build-panel-locales.py --check
+          node scripts/test-i18n.mjs
+          node scripts/test-validation-i18n.mjs
+          node --test scripts/test-panel-language.cjs
+      - name: Test AI draft validation and companion security without provider calls
+        run: |
+          node scripts/test-ai-draft.mjs
+          python3 scripts/test-ai-companion.py
+      - name: Select the canonical archive on hosted Ubuntu
+        if: ${{ runner.os == 'Linux' && runner.environment == 'github-hosted' }}
+        run: python3 scripts/prepare-ubuntu-apt.py
+      - name: Install browser test tools
+        timeout-minutes: 12
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx playwright install --with-deps chromium firefox webkit
+      - name: Verify lazy neighborhood and retained-view lifecycle
+        run: |
+          node scripts/test-neighborhood-visibility.cjs
+          node scripts/test-neighborhood.cjs
+          for engine in chromium firefox webkit; do
+            NEIGHBORHOOD_ENGINE="$engine" LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a node scripts/test-neighborhood-live.cjs || exit 1
+          done
+      - name: Test camera tours and local video in three browser engines
+        run: |
+          for engine in chromium firefox webkit; do
+            CAMERA_TOUR_ENGINE="$engine" CAMERA_TOUR_ARTIFACTS="$RUNNER_TEMP/camera-tour-artifacts/$engine" LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a node scripts/test-camera-tour-browser.cjs || exit 1
+          done
+      - name: Preserve synthetic Chromium camera-tour evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: camera-tour-chromium-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/camera-tour-artifacts/chromium/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Preserve synthetic Firefox camera-tour evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: camera-tour-firefox-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/camera-tour-artifacts/firefox/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Preserve synthetic WebKit camera-tour evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: camera-tour-webkit-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/camera-tour-artifacts/webkit/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Test geographic map navigation in three browser engines
+        run: |
+          node --test scripts/test-ha-map-bridge.cjs
+          for engine in chromium firefox webkit; do
+            MAP_ENGINE="$engine" LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a node scripts/test-map-scene.cjs || exit 1
+          done
+      - name: Test native editor bridge and family control boundaries
+        run: |
+          for engine in chromium firefox webkit; do
+            BROWSER="$engine" LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a node scripts/test-native-studio.cjs || exit 1
+            BROWSER="$engine" DRAWING_ARTIFACTS="$RUNNER_TEMP/drawing-package-artifacts/$engine" LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a node scripts/test-drawing-browser.cjs || exit 1
+            BROWSER="$engine" LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a node scripts/test-site-calibration.cjs || exit 1
+            BROWSER="$engine" LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a node scripts/test-viewer-runtime-upgrade.cjs || exit 1
+            BROWSER="$engine" LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a node scripts/test-native-theme.cjs || exit 1
+            BROWSER="$engine" LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a node scripts/test-native-ai.cjs || exit 1
+          done
+          node --test scripts/test-family-view.cjs
+      - name: Preserve synthetic drawing-package diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: drawing-package-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/drawing-package-artifacts/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Test drawing, furnishing, export and installation through the editor
+        run: npm run test:planner
+      - name: Test site and roof authoring in real browsers
+        run: |
+          for engine in chromium firefox webkit; do
+            SITE_EDITOR_ENGINE="$engine" LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a node scripts/test-site-editor.cjs || exit 1
+            BROWSER="$engine" LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a node scripts/test-native-site-map.cjs || exit 1
+          done
+      - name: Test optional albedo surfaces in the compiled viewer
+        run: |
+          node scripts/test-material-profiles.cjs
+          node scripts/test-home-architecture.cjs
+          MATERIAL_TEXTURE_ENGINES=chromium,firefox,webkit LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a node scripts/test-material-textures.cjs
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a node scripts/test-static-material-textures.cjs
+      - name: Test optional garden surroundings and bounded decorative motion
+        run: |
+          python3 scripts/author-environment-animal.py --check
+          node scripts/test-environment.mjs
+          node scripts/test-environment-surfaces.mjs
+          node scripts/test-environment-browser.cjs
+      - name: Test AI preview, review, undo and real local companion
+        env:
+          AI_PLANNER_ENGINES: chromium,firefox
+          AI_PLANNER_HEADED: '1'
+        run: |
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a node scripts/test-ai-planner.cjs
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a node scripts/test-ai-integration.cjs
+      - name: First-room and example workflow
+        run: |
+          python3 scripts/build-example-modules.py --check
+          node scripts/test-onboarding.mjs
+          node scripts/test-device-onboarding.mjs
+          node scripts/test-room-transform.mjs
+          node scripts/test-curtain-authoring.mjs
+          # Firefox needs the software GL backend and a virtual display that the
+          # other browser suites in this repository use on Linux runners.
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a node scripts/test-curtain-browser.cjs
+          node scripts/test-draft-storage.mjs
+          for engine in chromium firefox webkit; do
+            PLANNER_EDITING_ENGINE="$engine" node scripts/test-planner-editing.cjs
+            PLANNER_PRECISION_ENGINE="$engine" PLANNER_PRECISION_HEADED=1 LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a node scripts/test-planner-precision.cjs
+            PLANNER_SPLIT_ENGINE="$engine" LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a node scripts/test-planner-split-view.cjs
+            ONBOARDING_ENGINE="$engine" ONBOARDING_HEADED=1 LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a node scripts/test-onboarding-browser.cjs
+          done
+      - name: Test floor previews and camera navigation
+        run: |
+          node scripts/test-planner-navigation.cjs
+          node scripts/test-floor-navigator.cjs
+          for engine in chromium firefox webkit; do
+            PLANNER_NAVIGATION_ENGINES="$engine" PLANNER_NAVIGATION_HEADED=1 LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a node scripts/test-floor-navigation.cjs
+          done
+      - name: Test site navigation, motion, metadata and recovery
+        run: |
+          node --test scripts/test-site-experience.mjs
+          node scripts/test-site-experience.cjs
+      - name: Test localized help and offline installed viewer
+        run: |
+          node scripts/test-help-i18n.cjs
+          node scripts/test-viewer-i18n.cjs
+      - name: Test dry-run command gate without physical devices
+        run: |
+          node --test scripts/test-panel-connection.cjs scripts/test-panel-cover-state.cjs scripts/test-curtain-tilt-only.cjs
+          node --test scripts/test-dry-run.cjs
+          node --test scripts/test-dry-run-browser.cjs
+      - name: Test lock status and native controls without device commands
+        run: node scripts/test-lock-control.cjs
       - name: Test bounded diagnostic display with synthetic clocks
         run: node scripts/test-module-expiry.cjs
       - name: Test visible wall outlines and doorway gaps
         run: node scripts/test-wall-tops.cjs
-      - name: Test passive wall sheen and lighting composition
-        run: node scripts/test-wall-sheen.cjs
+      - name: Test rounded walls, exact shadow geometry and demand-only sheen
+        run: |
+          node scripts/test-rounded-walls.cjs
+          node scripts/test-wall-sheen.cjs
+          node scripts/test-wall-motion.cjs
+          node scripts/test-wall-outline-materials.cjs
+          node scripts/test-unlit-architectural-walls.cjs
+          node scripts/test-flat-editor-floors.cjs
       - name: Test dimmed light indicators and color interpretation
         run: node --test scripts/test-light-state.cjs
       - name: Test TV frame retention and disposal
         run: node --test scripts/test-tv-screen.cjs
       - name: Test linked media previews and bounded TV power commands
-        run: node --test scripts/test-media-preview.cjs
+        run: |
+          node --test scripts/test-climate-state.cjs scripts/test-marker-motion.cjs scripts/test-device-effects.cjs scripts/test-media-preview.cjs scripts/test-media-artwork-host.cjs scripts/test-media-command-host.cjs scripts/test-appliance-state.cjs scripts/test-presence-view.cjs scripts/test-motion-state.cjs scripts/test-activity-channels.cjs scripts/test-vacuum-state.cjs scripts/test-vacuum-view.cjs scripts/test-vacuum-position-host.cjs
+          node --test scripts/test-dashboard-card.cjs
+          for engine in chromium firefox webkit; do
+            MEDIA_ARTWORK_ENGINE="$engine" node scripts/test-media-artwork-browser.cjs
+            MEDIA_CONTROLS_ENGINE="$engine" node scripts/test-media-controls.cjs
+          done
+      - name: Test generic device bindings and native interaction
+        run: |
+          node scripts/test-generic-entities.cjs
+          for engine in chromium firefox webkit; do
+            DEVICE_FEEDBACK_ENGINE="$engine" DEVICE_FEEDBACK_QA_DIR="$RUNNER_TEMP/device-feedback/$engine" DEVICE_FEEDBACK_HEADED=1 LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a node scripts/test-device-feedback.cjs
+          done
+          for engine in chromium firefox webkit; do
+            DEVICE_INTERACTIONS_ENGINE="$engine" DEVICE_INTERACTIONS_HEADED=1 LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a node scripts/test-device-interactions.cjs
+          done
+      - name: Preserve synthetic device-feedback evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: device-feedback-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/device-feedback/
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Test muted lower-floor context and independent camera focus
         run: python3 scripts/test-floor-context.py && node --test scripts/test-floor-context.cjs
+      - name: Test read-only vacuum positions, freshness and render lifecycle
+        timeout-minutes: 3
+        run: node scripts/test-vacuum-browser.cjs
       - name: Test initial viewer mode and first-render fallback
         run: node scripts/test-viewer-startup.cjs
+      - name: Test render budgets and page lifecycle
+        run: |
+          node scripts/test-home-render-budget.cjs
+          node scripts/test-packed-room-lighting.cjs
+          node scripts/test-zero-point-block.cjs
+          node scripts/test-point-decay-two.cjs
+          node scripts/test-cached-shadow-transmission.cjs
+          node scripts/test-literal-lambert-directional.cjs
+          node scripts/test-glass-wall-program.cjs
+          node scripts/test-fallback-shared-program.cjs
+          node scripts/test-point-texture-current.cjs
+          node scripts/test-point-run-texture.cjs
+          node scripts/test-static-geometry-atlas.cjs
+          node scripts/test-point-signal-texture.cjs
+          node scripts/test-signal-texture-decay-two.cjs
+          node scripts/test-literal-lambert-point-body.cjs
+          node scripts/test-scalar-shadow-point.cjs
+          node scripts/test-scalar-indirect-lambert.cjs
+          node scripts/test-direct-shadow-uniforms.cjs
+          node scripts/test-scalar-lambert-accumulators.cjs
+          node scripts/test-render-lifecycle.cjs
+          node scripts/test-pointer-ownership.cjs
+          node scripts/test-viewer-geometry-context.cjs
+          node scripts/test-viewer-texture-context.cjs
+          node scripts/test-interaction-render.cjs
+          node scripts/test-native-viewer-programs.cjs
+          node --test scripts/test-render-capacity.cjs
+          node --test scripts/test-browser-stability-diagnostics.cjs
+          node --test scripts/test-browser-tap-diagnostics.cjs
+          node --test scripts/test-browser-startup-diagnostics.cjs
+      - name: Test planner drawing and preview resource budgets
+        run: |
+          node scripts/test-planner-render-budget.cjs
+          node --test scripts/test-planner-thumbnail.cjs
+      - name: Test bounded native draw diagnostics without a browser
+        run: |
+          python3 scripts/test-native-draw-diagnostic.py
+          node --test scripts/test-native-draw-diagnostic.cjs
       - name: Test deterministic public source release
         run: python3 scripts/test_package_release.py

@@ -1,0 +1,83 @@
+name: Safari compatibility observation
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Disposable macOS runner for this observation
+        type: choice
+        options:
+          - macos-15
+          - macos-26
+        default: macos-15
+      canvas_diagnostic:
+        description: Collect native canvas diagnostics without claiming application acceptance
+        type: boolean
+        default: false
+  schedule:
+    - cron: '37 4 * * 2'
+permissions:
+  contents: read
+jobs:
+  safari:
+    name: Safari (${{ inputs.runner || 'macos-15' }}, installed stable observation)
+    runs-on: ${{ inputs.runner || 'macos-15' }}
+    timeout-minutes: 25
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '22'
+      - name: Install fixture tooling and check Safari protocol support
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          python3 scripts/test-safari-tooling.py
+      - name: Enable WebDriver on this disposable hosted runner
+        run: sudo /usr/bin/safaridriver --enable
+      - name: Test installed Safari with both viewers and the 256-item planner
+        if: ${{ inputs.canvas_diagnostic != true }}
+        run: python3 scripts/test-safari-acceptance.py --prepare-hosted-safari --output acceptance-artifacts/safari
+      - name: Diagnose independent native canvas paths
+        if: ${{ inputs.canvas_diagnostic == true }}
+        run: |
+          python3 scripts/test-safari-canvas-diagnostic.py
+          python3 scripts/diagnose-safari-canvas.py --prepare-hosted-safari --output acceptance-artifacts/safari
+      - name: Preserve actual Safari identity and diagnostics
+        if: ${{ always() }}
+        uses: ./.github/actions/upload-acceptance-artifact
+        with:
+          name: safari-${{ inputs.runner || 'macos-15' }}-${{ inputs.canvas_diagnostic && 'canvas-diagnostic' || 'observation' }}
+          path: acceptance-artifacts/safari/
+          if-no-files-found: error
+          retention-days: 14
+
+  # A runner that is never provisioned reports cancelled before any step runs.
+  # This verdict requires a recorded observation, so a lost runner fails the
+  # weekly run instead of leaving it green with nothing observed.
+  verdict:
+    name: Observation verdict
+    needs: safari
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    # The verdict waits up to five minutes for GitHub to finalise the Safari
+    # job's step results, so the job keeps room for that wait.
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Require a recorded result from the observation lane
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REQUIRED_LANES: |-
+            Safari (${{ inputs.runner || 'macos-15' }}, installed stable observation)
+        run: python3 scripts/acceptance-capacity.py

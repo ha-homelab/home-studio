@@ -14,13 +14,23 @@
 #homeMotion>div{position:absolute;inset:0}
 /* Keep the whole floor visible as the number of linked devices grows. */
 @media(min-width:951px){.home-map{min-height:0}#homeStage{min-height:0}.home-controls{min-height:0;overflow-y:auto;overscroll-behavior:contain}}
-#homeMotion{position:absolute;inset:0;pointer-events:none;z-index:1}.home-footstep{position:absolute;width:10px;height:21px;transform:translate(-50%,-50%) rotate(var(--angle));opacity:0;animation:footstep-arrive 6s var(--delay) ease-out both;filter:drop-shadow(0 1px 2px #000)}.home-footstep svg{width:100%;height:100%;fill:#e8dfcb;stroke:#51483c;stroke-width:.5}.home-footstep.right svg{transform:scaleX(-1)}@keyframes footstep-arrive{0%{opacity:0}7%,65%{opacity:.92}100%{opacity:0}}#homeView .home-marker[data-kind="motion"]{width:20px;height:20px;padding:3px;border-radius:7px;opacity:.8}#homeView .home-marker[data-kind="motion"] svg{width:12px;height:12px}#homeView [data-kind="motion"][data-state="on"]{background:#37524e;border-color:#b8d9cc;color:#effaf4;box-shadow:0 0 14px #badbce55}#homeView [data-kind="tv"][data-state="on"]{background:#304052;border-color:#afcee5;color:#e2f1ff;box-shadow:0 0 16px #81b9e433}#homeView .home-device[data-kind="motion"] .home-device-icon{color:#c4e6d9}#homeView .home-device[data-kind="tv"] .home-device-icon{color:#b3d8fa}@media(prefers-reduced-motion:reduce){.home-footstep{animation:none;opacity:.8}}
+#homeMotion{position:absolute;inset:0;pointer-events:none;z-index:1}.home-footstep{position:absolute;width:10px;height:21px;transform:translate(-50%,-50%) rotate(var(--angle));opacity:0;animation:footstep-arrive 1.5s var(--delay) ease-out both;filter:drop-shadow(0 1px 2px #000)}.home-footstep svg{width:100%;height:100%;fill:#e8dfcb;stroke:#51483c;stroke-width:.5}.home-footstep.right svg{transform:scaleX(-1)}@keyframes footstep-arrive{0%{opacity:0}7%,65%{opacity:.92}100%{opacity:0}}#homeView .home-marker[data-kind="motion"]{width:20px;height:20px;padding:3px;border-radius:7px;opacity:.8}#homeView .home-marker[data-kind="motion"] svg{width:12px;height:12px}#homeView [data-kind="motion"][data-state="on"]{background:#37524e;border-color:#b8d9cc;color:#effaf4;box-shadow:0 0 14px #badbce55}#homeView [data-kind="tv"][data-state="on"]{background:#304052;border-color:#afcee5;color:#e2f1ff;box-shadow:0 0 16px #81b9e433}#homeView .home-device[data-kind="motion"] .home-device-icon{color:#c4e6d9}#homeView .home-device[data-kind="tv"] .home-device-icon{color:#b3d8fa}@media(prefers-reduced-motion:reduce){.home-footstep{animation:none;opacity:.8}}
 #homeView .home-marker[data-kind="motion"]{min-height:20px}#homeView .home-marker[data-kind="tv"][data-state="on"]:hover:not(:disabled){background:#304052;color:#e2f1ff}#homeView .home-marker[data-kind="motion"][data-state="on"]:hover:not(:disabled){background:#37524e;color:#effaf4}
 
 /* One compact toolbar leaves the plan the full height of the panel. */
 .home-layout{padding-top:14px;min-height:calc(100dvh - 24px)}
 .home-layout.controls-collapsed{grid-template-columns:minmax(0,1fr)}
-.home-zoom{display:flex;align-items:center;gap:3px}
+/* A persistent touch-sized restore control makes the menu-free view reversible. */
+#homeView.menus-hidden :is(#homeToolbar,#homeActivity,#homeSignals,#homeMapEditor){display:none!important}
+#homeView.menus-hidden{padding:0}
+#homeView.menus-hidden .home-layout{padding-top:0}
+#homeView.menus-hidden .home-layout.controls-collapsed{height:100dvh;min-height:0}
+#homeView.menus-hidden .controls-collapsed .home-map{min-height:0}
+#homeView.menus-hidden .controls-collapsed #homeStage{flex:1;height:auto;min-height:0}
+#homeView #homeShowMenus{position:absolute;inset-block-start:8px;inset-inline-end:8px;z-index:12;min-height:44px;min-width:44px;padding:8px 12px;background:#172c39e8;box-shadow:0 2px 8px #0006}
+.home-zoom,.home-navigation{display:flex;align-items:center;gap:3px}
+#homeView .home-navigation [aria-pressed="true"]{border-color:#64cbdc;background:#244852;color:#e4fbff}
+#homeStage canvas:focus-visible{outline:2px solid #64cbdc;outline-offset:-2px}
 #homeZoomReset{min-width:48px;font-variant-numeric:tabular-nums}
 #homeZoomIn,#homeZoomOut{min-width:28px;font-size:16px;line-height:18px}
 #homeStage canvas{touch-action:none;cursor:grab}
@@ -28,6 +38,13 @@
 #homeFeedback{margin:0;padding:6px 0;min-height:0;color:#ffd19b}
 #homeView .home-marker[data-kind="cover"]{border-radius:6px;color:#d4e1ed;background:#30404d}
 #homeView .home-device[data-kind="cover"] .home-device-icon{color:#c9d9e8}
+#homeView [data-kind="lock"]{--lock-color:#bdc6ca}
+#homeView [data-kind="lock"][data-state="locked"]{--lock-color:#75e3b1}
+#homeView [data-kind="lock"]:is([data-state="unlocked"],[data-state="open"]){--lock-color:#ffd17f}
+#homeView [data-kind="lock"]:is([data-state="locking"],[data-state="unlocking"]){--lock-color:#83ddff}
+#homeView [data-kind="lock"][data-state="jammed"]{--lock-color:#ff8b99}
+#homeView .home-marker[data-kind="lock"]{background:#24343e;color:var(--lock-color);border-color:var(--lock-color)}
+#homeView .home-device[data-kind="lock"] .home-device-icon{color:var(--lock-color)}
 #homeView .home-marker[data-countdown]:not([data-countdown=""])::after{content:attr(data-countdown);position:absolute;top:100%;left:50%;transform:translateX(-50%);padding:2px 4px;border-radius:4px;background:#18242c;color:#e4ecee;font:10px system-ui;white-space:nowrap}
 @media(min-width:951px){.home-layout{height:calc(100dvh - 24px);min-height:420px}}
 @media(max-width:950px){.home-layout{padding-top:10px}.home-layout.controls-collapsed{min-height:0}#homeStage{height:72dvh;min-height:360px}.home-controls{padding-top:12px}#homeRoom{max-width:160px}#homeConnection{margin-left:auto}}
@@ -38,21 +55,50 @@
 :is(#curtainDialog,#moduleDialog) button:disabled{opacity:.4;cursor:default}
 :is(#curtainDialog,#moduleDialog) .curtain-dismiss{position:absolute;right:12px;top:12px;padding:4px 10px}
 .curtain-actions{display:flex;gap:8px;margin:15px 0}.curtain-actions button{flex:1}
-#curtainPosition{display:block;width:100%;margin:16px 0}#curtainPercent{float:right}
+#curtainPosition,#curtainTilt{display:block;width:100%;margin:16px 0}#curtainPercent,#curtainTiltPercent{float:right}
+/* An RTL line trims the collapsing space before a right float, so the value would sit against its caption; keep them apart in both scripts. */
+[dir="rtl"] :is(#curtainPercent,#curtainTiltPercent){margin-left:6px}
+#curtainTiltControls{margin-top:15px}
 #curtainStatus{color:#b8c8cd;min-height:2.5em}#curtainPower{width:100%}#curtainError{color:#ffbcaa}
 
 #curtainAccuracy{color:#ffd19b;font-size:14px}#curtainRecovery{margin-top:16px;font-size:14px;line-height:1.45;color:inherit}#curtainRecovery summary{cursor:pointer;color:#d3e5e8}#curtainRecovery label{display:flex;align-items:flex-start;gap:8px}#curtainChecked{width:auto;flex:none;margin:4px 0}#curtainRecovery ol{padding-left:22px}#curtainRecordCheck{margin-top:10px}:is(#curtainDialog,#moduleDialog){max-height:85dvh;overflow-y:auto}
 
-#tvPreview{position:fixed;z-index:10;width:min(720px,calc(100vw - 24px),calc((100dvh - 24px) * 16 / 9));height:auto;aspect-ratio:16/9;object-fit:contain;pointer-events:none;background:#10171c;border:4px solid #30424c;border-radius:9px;box-shadow:0 12px 36px #000b;box-sizing:border-box}
+#tvPreview{position:fixed;z-index:10;width:min(720px,calc(100vw - 24px),calc((100dvh - 24px) * 16 / 9));height:auto;aspect-ratio:16/9;object-fit:contain;pointer-events:none;opacity:.86;background:#10171c80;border:4px solid #30424c99;border-radius:9px;box-shadow:0 12px 36px #000b;box-sizing:border-box}
 /* Static twin-stroke SVG leaders: no blur filter or animated dash offset. */
 #homeMediaLinks{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3;overflow:hidden}#homeMediaLinks path{fill:none;stroke:#39d6ff;stroke-dasharray:6 6;stroke-linecap:butt;stroke-linejoin:miter;vector-effect:non-scaling-stroke}.media-leader-halo{stroke-width:7;opacity:.32}.media-leader-line{stroke-width:2;opacity:1}#homeMediaLinks circle{fill:#b7fcff;stroke:#397cba;stroke-width:2}
 #homeCameras,#homeTVs,#homeTelemetry{position:absolute;inset:0;pointer-events:none;z-index:8}
-.home-power-label{position:absolute;padding:3px 6px;border-radius:5px;background:#13272be0;color:#a7c5c9;font:11px system-ui;font-variant-numeric:tabular-nums;pointer-events:none;white-space:nowrap}.home-power-label[hidden]{display:none}
-.telemetry-preview{position:absolute;width:210px;box-sizing:border-box;padding:10px 12px;border:1px solid #536771;border-radius:10px;background:#17242bdd;color:#acbfc6;font:11px system-ui;pointer-events:none}.telemetry-preview[hidden]{display:none}.telemetry-preview strong{font-size:12px;font-weight:500}.telemetry-preview dl{display:grid;grid-template-columns:1fr 1fr;gap:7px 12px;margin:10px 0}.telemetry-preview dt{color:#8b9fa8;font-size:10px}.telemetry-preview dd{margin:2px 0 0;font-variant-numeric:tabular-nums;color:#c9d9dd}.telemetry-preview small{font-size:9px;color:#91a6ad}
-.camera-preview,.tv-preview{position:absolute;margin:0;width:196px;background:#14232eee;border:1px solid #5ac9d4;border-radius:10px;box-sizing:border-box;box-shadow:0 0 0 2px #4df2ff0b;overflow:hidden;pointer-events:auto}
-.camera-preview[hidden],.tv-preview[hidden]{display:none}.camera-preview img,.tv-preview img{display:block;width:100%;height:auto;aspect-ratio:16/9;object-fit:contain;background:#080e12}.camera-preview figcaption,.tv-preview figcaption{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 8px;color:#deebee;font:11px system-ui}.camera-preview figcaption span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.camera-preview button{border:0;background:transparent;color:inherit;min-width:32px;min-height:32px;font-size:20px;cursor:pointer;pointer-events:auto}
-#homeView .tv-preview button{pointer-events:auto}#homeView .tv-preview-details{min-width:0;flex:1;text-align:left;font-size:11px;line-height:1.3;border:0;background:transparent;padding:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tv-preview-status{display:block;padding:12px 10px 4px;color:#a9b9c0;font:12px system-ui}#homeView .tv-preview-power{display:grid;place-items:center;flex:none;width:32px;height:32px;padding:6px;border-radius:50%;color:#9bf2e3;background:#203b3d;border-color:#498f8b}#homeView .tv-preview[data-state="off"] .tv-preview-power{color:#ffb1b7;background:#462c36;border-color:#bd6677}.tv-preview-power svg{width:18px;height:18px;stroke:currentColor;stroke-width:2;fill:none;stroke-linecap:round}
+/* Translucent floating cards reveal the plan; control buttons keep their contrast. */
+.home-power-label{position:absolute;padding:3px 6px;border-radius:5px;background:#13272b80;color:#a7c5c9db;font:11px system-ui;font-variant-numeric:tabular-nums;pointer-events:none;white-space:nowrap}.home-power-label[hidden]{display:none}
+.telemetry-preview{position:absolute;width:210px;box-sizing:border-box;padding:10px 12px;border:1px solid #53677199;border-radius:10px;background:#17242b78;color:#acbfc6db;font:11px system-ui;pointer-events:none}.telemetry-preview[hidden]{display:none}.telemetry-preview strong{font-size:12px;font-weight:500}.telemetry-preview dl{display:grid;grid-template-columns:1fr 1fr;gap:7px 12px;margin:10px 0}.telemetry-preview dt{color:#8b9fa8db;font-size:10px}.telemetry-preview dd{margin:2px 0 0;font-variant-numeric:tabular-nums;color:#c9d9dddb}.telemetry-preview small{font-size:9px;color:#91a6addb}
+.camera-preview,.tv-preview{position:absolute;margin:0;width:196px;background:#14232e78;border:1px solid #5ac9d499;border-radius:10px;box-sizing:border-box;box-shadow:0 0 0 2px #4df2ff0b;overflow:hidden;pointer-events:auto}
+.camera-preview[hidden],.tv-preview[hidden]{display:none}.camera-preview img,.tv-preview img{display:block;width:100%;height:auto;aspect-ratio:16/9;object-fit:contain;opacity:.86;background:#080e1280}.camera-preview figcaption,.tv-preview figcaption{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 8px;color:#deebeedb;font:11px system-ui}.camera-preview figcaption span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.camera-preview button{border:0;background:transparent;color:inherit;min-width:32px;min-height:32px;font-size:20px;cursor:pointer;pointer-events:auto}
+#homeView .tv-preview button{pointer-events:auto}#homeView .tv-preview-details{color:inherit;min-width:0;flex:1;text-align:left;font-size:11px;line-height:1.3;border:0;background:transparent;padding:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tv-preview-status{display:block;padding:12px 10px 4px;color:#a9b9c0db;font:12px system-ui}#homeView .tv-preview-power{display:grid;place-items:center;flex:none;width:32px;height:32px;padding:6px;border-radius:50%;color:#9bf2e3;background:#203b3d;border-color:#498f8b}#homeView .tv-preview[data-state="off"] .tv-preview-power{color:#ffb1b7;background:#462c36;border-color:#bd6677}.tv-preview-power svg{width:18px;height:18px;stroke:currentColor;stroke-width:2;fill:none;stroke-linecap:round}
 @media(max-width:599px){.camera-preview,.tv-preview{width:144px}.camera-preview img,.tv-preview img{max-height:80px}}
+.tv-preview[data-media-kind="cover"] .tv-preview-status{padding-top:6px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere;font-size:11px}
+.tv-preview [hidden]{display:none!important}
+/* Empty media slots stay small; controls open separately without moving the anchor. */
+.tv-preview[data-compact="true"]{width:36px;height:36px;border-radius:50%;background:#192e3c80}
+.tv-preview[data-compact="true"]>img,.tv-preview[data-compact="true"]>.tv-preview-status,.tv-preview[data-compact="true"]>figcaption{display:none}
+.tv-preview[data-compact="true"]:focus-within{outline:2px solid #8de5f1;outline-offset:3px}
+.tv-preview[data-compact="true"]:is([data-state="unavailable"],[data-state="missing"],[data-state="disconnected"]){border-style:dashed;border-color:#8d9ba6}
+#homeView .tv-preview-launcher{display:grid;place-items:center;width:100%;height:100%;min-height:0;padding:7px;border:0;border-radius:50%;background:transparent;color:#b9e5ee;cursor:pointer}
+.tv-preview-launcher svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+@media(pointer:coarse){.tv-preview[data-compact="true"]{width:44px;height:44px}}
+/* One media remote opens on intent; state updates never move the plan. */
+#homeView .tv-preview-controls{flex:none;min-height:32px;padding:4px 6px;font-size:10px;border:1px solid #647e8b;border-radius:5px;background:#233e4b;color:#e1f0f6}
+#homeView .tv-preview-controls[hidden]{display:none}
+.media-controls{position:fixed;z-index:30;box-sizing:border-box;width:min(310px,calc(100vw - 16px));max-height:calc(100dvh - 16px);overflow:auto;padding:12px;border:1px solid #6ab1bd;border-radius:12px;background:#162a34;color:#e1edf2;box-shadow:0 12px 36px #0008;font:13px/1.4 system-ui;pointer-events:auto}
+.media-controls[hidden],.media-controls [hidden]{display:none!important}
+.media-controls-header{display:flex;align-items:center;justify-content:space-between;gap:10px}.media-controls-header strong{overflow-wrap:anywhere;min-width:0}
+#homeView .media-controls button{min-width:38px;min-height:38px;padding:6px 8px;border:1px solid #526f7e;border-radius:6px;background:#284451;color:inherit;font:inherit;cursor:pointer}
+#homeView .media-controls button:disabled,.media-controls input:disabled{opacity:.4;cursor:default}
+#homeView .media-controls :is(button,input):focus-visible,#homeView .tv-preview-controls:focus-visible{outline:3px solid #8de5f1;outline-offset:2px}
+.media-controls-track{color:#b1c7d1;font-size:12px;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;margin:8px 0}
+.media-controls-actions{display:flex;gap:6px;margin:12px 0}.media-controls-actions button{flex:1}
+.media-controls-volume{display:grid;grid-template-columns:1fr auto;gap:6px;margin:12px 0}.media-controls-volume output{font-variant-numeric:tabular-nums;color:#b9dde7}.media-controls-volume input{grid-column:1/-1;width:100%;height:30px;margin:0;accent-color:#8de5f1;touch-action:pan-y}
+.media-controls-status{min-height:1.4em;font-size:11px;color:#b1c7d1;margin:8px 0}.media-controls-status[data-error="true"]{color:#ffbdac}
+#homeView .media-controls-details{width:100%;font-size:11px;background:transparent}
+#homeView .media-controls-power{width:100%;margin:8px 0;color:#b9e5ee}
 #homeView .home-room-label:is([data-activity="motion"],[data-activity="presence"],[data-activity="experimental"])::before{content:'●';margin-right:4px;color:#6bdaac;text-shadow:0 0 3px #122b25}#homeView .home-room-label[data-activity="motion"]::before{color:#7bcbff}#homeView .home-room-label[data-activity="experimental"]::before{content:'◌';color:#e5bb71}#homeView [data-activity^="unverified_"]{--light-rgb:229,187,113!important}#homeView .home-marker[data-activity^="unverified_"]{border-style:dashed}
 
 #moduleDialog{width:min(520px,82vw)}#moduleDetails{font:13px/1.6 system-ui;white-space:pre-wrap;overflow-wrap:anywhere;color:#b8c8cd}
@@ -79,3 +125,99 @@
 @media(max-width:600px){#homeSignalRegions{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 .telemetry-preview dl>div[data-format="status"]{grid-column:1/-1}
+
+/* Language changes affect control layout, never world or canvas coordinates. */
+.sr{left:auto;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.viewer-language-label{display:flex;align-items:center;gap:6px;font-size:11px}
+.viewer-language-label select{width:auto;max-width:160px;min-width:90px}
+#homeView .viewer-language-label{display:flex;gap:6px}
+#homeStage,#plan,#view3d,.home-zoom,.zoom-controls{direction:ltr}
+#homeStage .home-device-name,#homeStage .home-room-label{unicode-bidi:plaintext}
+#homeView .home-device,#homeView .tv-preview-details,#homeActivityRooms button,#homeActivitySources button,#homeSignalRegions button{text-align:start}
+:root[dir="rtl"] .toolbar label{margin-left:0;margin-inline-start:7px}
+:root[dir="rtl"] aside{border-left:0;border-inline-start:1px solid #d4d6ce}
+:root[dir="rtl"] .note{border-left:0;border-inline-start:2px solid #aa8051;padding-left:0;padding-inline-start:10px}
+:root[dir="rtl"] .home-controls{border-left:0;border-inline-start:1px solid var(--line);padding:12px 24px 12px 0}
+:root[dir="rtl"] #homeOtherFloor{margin-left:0;margin-inline-start:auto}
+:root[dir="rtl"] :is(#curtainDialog,#moduleDialog) .curtain-dismiss{right:auto;inset-inline-end:12px}
+:root[dir="rtl"] #curtainRecovery ol{padding-left:0;padding-inline-start:22px}
+@media(max-width:950px){:root[dir="rtl"] .home-controls{border-inline-start:0;padding:12px 0 0}:root[dir="rtl"] #homeOtherFloor{margin-inline-start:0}:root[dir="rtl"] #homeConnection{margin-left:0;margin-inline-start:auto}}
+@media(max-width:850px){header{flex-wrap:wrap}:root[dir="rtl"] aside{border-inline-start:0}.viewer-language-label select{max-width:130px}}
+
+/* Keep full controls reachable without turning the entire row into a nested button. */
+.home-device-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px;align-items:stretch}
+.home-device-row[hidden]{display:none}
+#homeView .home-sidebar-jump{display:none}
+#homeView #homeBackToPlan[data-temporary]{display:inline-flex;align-items:center;min-height:44px}
+.home-device-search{margin-block:10px 14px}
+.home-device-search label{display:block;margin-block-end:5px;font-size:12px}
+.home-device-query{display:flex;flex-wrap:wrap;gap:6px}
+.home-device-query input{flex:1 1 9em;min-width:0;min-height:44px;padding-inline:10px;border:1px solid var(--line);border-radius:8px;background:#1b272f;color:inherit;font:inherit;font-size:16px}
+.home-device-query input:focus-visible{outline:3px solid #8ad4ef;outline-offset:3px}
+.home-device-query input::-webkit-search-cancel-button{display:none}
+#homeView .home-device-query button{min-height:44px}
+#homeDeviceSearchStatus{margin:4px 0 0}
+#homeDeviceSearchStatus:empty{margin:0}
+@media(max-width:950px){#homeView .home-sidebar-jump{display:inline-flex;align-items:center;min-height:44px}}
+.home-device-details{font-size:11px;padding:5px;border:1px solid #427386;border-radius:9px;background:#1c303a;color:#d1f1fb}
+.home-device-details:focus-visible{outline:2px solid #5de1ff;outline-offset:2px}
+
+/* Locked views keep only everyday controls, even before the host handshake. */
+body.control-only>header,body.control-only>main,body.control-only #editLayout,body.control-only #recoverPlan{display:none!important}
+#homeView .home-marker[data-label]:is(:hover,:focus-visible)::after{content:attr(data-label);position:absolute;top:calc(100% + 5px);left:50%;transform:translateX(-50%);padding:4px 7px;border-radius:5px;background:#14232e;color:#eef6fb;font:12px system-ui;white-space:nowrap;pointer-events:none;z-index:12}
+#homeRoomLabels[aria-pressed="true"]{border-color:#64cbdc;background:#244852}
+#homeDeviceFilter{max-width:125px}
+
+/* Surroundings are an optional visual preference, separate from home controls. */
+.environment-controls{position:relative;z-index:8;margin:0;font-size:11px;color:#334e46;line-height:1.4}
+.environment-controls summary{cursor:pointer;list-style:revert;padding:9px 11px;border:1px solid #bac9bc;border-radius:6px;background:#f4f7eff2;white-space:nowrap}
+.environment-options{position:absolute;right:0;top:100%;width:min(275px,70vw);padding:15px;display:grid;gap:13px;background:#f9fbf4;border:1px solid #bac9bc;border-radius:6px;box-shadow:0 6px 20px #15251b20}
+.environment-options label{display:flex;align-items:center;gap:8px!important;margin:0!important;font-size:12px!important;color:#334e46!important}
+.environment-options input[type=checkbox]{width:16px!important;height:16px;flex:none;accent-color:#52745c}
+.environment-options select{width:140px;padding:6px;background:white;color:#334e46;border:1px solid #bac9bc;border-radius:4px}
+.environment-options small{display:block;color:#5f7165;font-size:11px;line-height:1.5}
+.home-map-tools .environment-controls summary{color:#e0e8e7;background:#24363d;border-color:#425961;font-weight:500}
+.home-map-tools .environment-controls summary:hover{background:#304951}
+.home-map-tools .environment-options select{color:#334e46;background:#fff;border-color:#bac9bc}
+
+#homeView [data-appliance]{--appliance-rgb:156,172,182}#homeView [data-tone="ok"]{--appliance-rgb:69,225,156}#homeView [data-tone="alarm"]{--appliance-rgb:255,72,92}#homeView [data-tone="active"]{--appliance-rgb:75,191,255}
+#homeView .home-marker[data-appliance],#homeView .home-marker[data-appliance]:hover:not(:disabled){color:rgb(var(--appliance-rgb));background:#172831;border-color:rgb(var(--appliance-rgb));box-shadow:0 0 9px rgba(var(--appliance-rgb),.3)}#homeView .home-device[data-appliance] .home-device-icon{color:rgb(var(--appliance-rgb))}.appliance-reading{position:absolute;bottom:calc(100% + 5px);left:50%;transform:translateX(-50%);padding:3px 6px;border:1px solid currentColor;border-radius:5px;background:#14232fe8;color:inherit;white-space:nowrap;font:10px system-ui}
+.cooktop-flames{position:absolute;inset:0;pointer-events:none}.cooktop-flames[hidden]{display:none}.cooktop-flame{position:absolute;left:0;top:0;width:64px;height:64px;transform-origin:0 0;pointer-events:none}.cooktop-flame svg{width:100%;height:100%;overflow:visible}.gas-jets{animation:gas-flicker .8s ease-in-out infinite alternate;transform-origin:32px 32px}.cooktop-flame:nth-child(even) .gas-jets{animation-delay:-.37s}@keyframes gas-flicker{from{opacity:.65;transform:scale(.94)}to{opacity:1;transform:scale(1.04)}}@media(prefers-reduced-motion:reduce){.gas-jets{animation:none}}
+.oven-glow{position:absolute;left:0;top:0;width:64px;height:64px;transform-origin:0 0;pointer-events:none}.oven-glow[hidden]{display:none}.oven-glow>span{display:block;width:100%;height:100%;border-radius:6px;background:radial-gradient(ellipse at 50% 65%,#ffc45cb0,#ff5d1b88 42%,#b4270620 85%);box-shadow:inset 0 -3px 4px #ff933ca0;animation:oven-heat 2.8s ease-in-out infinite alternate}@keyframes oven-heat{from{opacity:.6}to{opacity:1}}@media(prefers-reduced-motion:reduce){.oven-glow>span{animation:none}}
+
+/* Current presence fills the saved room outline; it does not drive HA lighting. */
+.home-presence-layer{position:absolute;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;overflow:hidden}
+.home-vacuum-layer{position:absolute;inset:0;z-index:3;pointer-events:none}.home-vacuum-layer[hidden]{display:none}
+#homeView .home-vacuum-marker{position:absolute;transform:translate(-50%,-50%);width:32px;height:32px;min-height:32px;padding:0;border:1px solid #a8e2ef;border-radius:50%;background:#15343c;box-shadow:0 2px 7px #0009;color:#d4f5ff;pointer-events:auto;cursor:pointer}
+#homeView .home-vacuum-marker[hidden]{display:none}.home-vacuum-marker svg{display:block;width:30px;height:30px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
+#homeView .home-vacuum-marker[data-position-state="last_known"]{background:#333b3f;color:#c8cfd2;border-color:#a9b5b9;border-style:dashed}
+#homeView .home-vacuum-marker:focus-visible{outline:2px solid #fff;outline-offset:3px}.home-vacuum-caption{position:absolute;top:calc(100% + 4px);left:50%;transform:translateX(-50%);padding:3px 5px;border-radius:4px;background:#17242ce8;color:#dce4e8;font:10px/1.3 system-ui;white-space:nowrap;pointer-events:none}.home-vacuum-caption[hidden]{display:none}
+.home-presence-indicator{fill:#399aff;fill-opacity:.25;stroke:#65baff;stroke-opacity:.65;stroke-width:1.5;transition:none;pointer-events:none}
+#homeView [data-kind="presence"]{color:#95e9df;background:#213e40;border-color:#568a89}
+#homeView [data-kind="presence"][data-state="on"]{color:#cefff8;background:#245650;border-color:#61e0cc;box-shadow:0 0 10px #36e7df55}
+@media(prefers-reduced-motion:reduce){.home-presence-indicator[data-state="quiet"]{transition:none}}
+
+/* Geographic context lives in the same canvas as the house. */
+.home-map-navigation{display:flex;gap:3px}#homeMapOverview[aria-pressed="true"],#homeMapAlign[aria-expanded="true"]{border-color:#64cbdc;background:#244852}
+#homeMapCaption{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:6px 0;font-size:10px;color:#c4d4d9}#homeMapCaption>span:first-child{color:#a6d8e4}#homeMapStatus{margin-inline-start:auto}#homeMapRetry{font-size:10px!important}
+#homeMapEditor{flex-shrink:0;max-height:32vh;overflow:auto;padding:12px;margin-top:10px;border:1px solid #648b95;border-radius:9px;background:#19303a;font-size:11px;color:#c5dce3}#homeMapEditor p{line-height:1.45;margin:8px 0 0}.map-editor-heading{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}.map-editor-heading strong{color:#eef9fb;font-size:13px}#homeMapForm{display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:10px}#homeMapForm label{display:flex;flex-direction:column;gap:4px}#homeMapForm input[type=number]{width:118px;box-sizing:border-box;background:#10242c;color:#eaf6fa;border:1px solid #527680;border-radius:5px;padding:6px;font-size:12px}#homeMapForm .map-enabled{flex-direction:row;align-items:center;min-height:30px}#homeMapForm input[type=checkbox]{width:auto}#homeMapEditorStatus{color:#ffd19b}
+#homeMapCompass{display:flex;align-items:center;gap:3px;height:28px;padding:0 5px;direction:ltr;color:#e3faff;font:600 11px system-ui;pointer-events:none}#homeMapCompass span{display:block;width:20px;text-align:center;font-size:20px;line-height:20px;transform-origin:center}
+#homeStage[data-map-coarse="true"]>:is(#homeLabels,#homeMotion,#homeMarkers,#homeMediaLinks,#homeCameras,#homeTVs,#homeTelemetry,.home-presence-layer,.home-vacuum-layer){display:none!important}#homeStage[data-map-coarse="true"]>canvas{cursor:grab}#homeStage[data-map-editing="true"]>canvas{cursor:move}
+@media(max-width:600px){#homeMapEditor{max-height:38vh}#homeMapForm input[type=number]{width:100px}.map-editor-heading span{font-size:10px}#homeMapStatus{margin-inline-start:0}}
+
+#homeStage[data-map-coarse="true"]>svg:not(#homeMediaLinks){display:none!important}
+
+/* Device feedback stays attached to geometry; only the control buttons ease. */
+.device-airflow{position:absolute;inset:0;pointer-events:none;color:#5de0ff;overflow:hidden}
+.device-airflow[data-effect="heat"]{color:#ffb266}
+.device-airflow svg{display:block;width:100%;height:100%;overflow:visible}
+.device-airflow path{fill:none;stroke:currentColor;stroke-width:4;stroke-linecap:round;stroke-opacity:.62;stroke-dasharray:12 20;animation:device-airflow 1.7s linear infinite}
+@keyframes device-airflow{to{stroke-dashoffset:-64}}
+#homeView .home-marker[data-kind="fan"],#homeView .home-marker[data-kind="climate"]{background:#243b48;color:#c2dce8;border-color:#7196a9;box-shadow:0 2px 7px #0006}
+#homeView [data-kind="fan"][data-running="true"],#homeView [data-kind="climate"][data-effect="cool"]{color:#6be3ff;border-color:#4dc9f0}
+#homeView [data-kind="climate"][data-effect="heat"]{color:#ffc181;border-color:#ed9d54}
+#homeView [data-kind="fan"][data-running="true"] .fan-blades{transform-origin:12px 12px;animation:device-fan var(--fan-period,1.8s) linear infinite}
+@keyframes device-fan{to{transform:rotate(360deg)}}
+.climate-reading{position:absolute;left:50%;bottom:calc(100% + 5px);transform:translateX(-50%);white-space:nowrap;padding:3px 6px;border-radius:7px;background:#152733ed;border:1px solid #658a9c80;font-size:11px;line-height:1.1;color:#e0f5ff;font-variant-numeric:tabular-nums;pointer-events:none}
+.climate-reading[data-source="target"],.climate-reading[data-source="range"]{border-style:dashed}
+@media(prefers-reduced-motion:reduce){.device-airflow path,#homeView [data-kind="fan"][data-running="true"] .fan-blades{animation:none}}

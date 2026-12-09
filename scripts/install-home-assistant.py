@@ -22,7 +22,6 @@ from pathlib import Path
 import re
 import shutil
 import stat
-import sys
 import tarfile
 import tempfile
 import uuid
@@ -46,13 +45,16 @@ MAX_PATH_BYTES = 240
 MAX_PATH_DEPTH = 8
 IDENTIFIER = re.compile(r"[a-z][a-z0-9_]{0,47}\Z")
 SEGMENT = re.compile(r"[A-Za-z0-9_.-]+\Z")
+WINDOWS_DEVICE = re.compile(r"(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)", re.I)
 CORE_FILES = frozenset({
     "__init__.py", "curtains.py", "site.py", "validation.py", "manifest.json",
     "site.json", "curtains.json", "static/panel.js",
 })
-FLOOR_FILES = ("index.html", "model-data.json", "plan.svg", "inventory.json",
-               "inventory-template.json")
-FLOOR_FORMATS = ("glb", "obj", "mtl", "dae", "usda")
+# Runtime data and the viewer's linked downloads are required. Authoring SVG,
+# USDA and seed inventories may remain in older archives, but are not consumed
+# by the installed integration and need not duplicate the embedded data.
+FLOOR_FILES = ("index.html", "model-data.json")
+FLOOR_FORMATS = ("glb", "obj", "mtl", "dae")
 
 
 class InstallError(ValueError):
@@ -158,8 +160,8 @@ def validate_site(files, *, allow_site_features=False):
         if floor["stem"] in stems:
             raise InstallError("site.json contains duplicate floor stems")
         stems.add(floor["stem"])
-        names = ("index.html", "model-data.json") if private else FLOOR_FILES
-        formats = ("glb", "obj", "mtl", "dae") if private else FLOOR_FORMATS
+        names = FLOOR_FILES
+        formats = FLOOR_FORMATS
         required = {f"assets/{floor_id}/{name}" for name in names}
         required.update(f"assets/{floor_id}/{floor['stem']}.{ext}" for ext in formats)
         require_files(files, required)
@@ -202,7 +204,8 @@ def member_path(member):
         name = name[:-1]
     parts = name.split("/")
     if (len(name) > MAX_PATH_BYTES or len(parts) > MAX_PATH_DEPTH
-            or any(p in ("", ".", "..") or not SEGMENT.fullmatch(p) for p in parts)
+            or any(p in ("", ".", "..") or not SEGMENT.fullmatch(p)
+                   or p.endswith(".") or WINDOWS_DEVICE.match(p) for p in parts)
             or parts[:2] != ["custom_components", COMPONENT]
             or (len(parts) == 2 and not member.isdir())):
         raise InstallError(f"Unsafe or out-of-component archive path: {member.name!r}")
@@ -294,14 +297,16 @@ def check_directory(path: Path, *, missing_ok=False):
     chain = [*reversed(path.parents), path]
     for entry in chain:
         try:
-            mode = entry.lstat().st_mode
+            info = entry.lstat()
         except FileNotFoundError:
             if missing_ok:
                 return
             raise InstallError(f"Required config directory does not exist: {path}") from None
-        if stat.S_ISLNK(mode):
-            raise InstallError(f"Symlink destinations and ancestors are forbidden: {entry}")
-        if not stat.S_ISDIR(mode):
+        # Windows junctions are directory reparse points, not S_IFLNK entries.
+        if (stat.S_ISLNK(info.st_mode)
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise InstallError(f"Symlink or reparse-point destinations and ancestors are forbidden: {entry}")
+        if not stat.S_ISDIR(info.st_mode):
             raise InstallError(f"Expected a directory: {entry}")
 
 
@@ -423,7 +428,8 @@ def print_result(result: Result):
     print(f"1. In {result.target.parent.parent / 'configuration.yaml'}, add this top-level entry once (keep an existing entry):")
     print("\n   home_floorplan:\n")
     print("2. Run the Home Assistant YAML configuration check (or ha core check on HAOS).")
-    print("3. If the check succeeds, restart Home Assistant from Settings > System > Restart Home Assistant.")
+    print("3. If the check succeeds and Core is stopped, start it from your host or console (ha core start on HAOS).")
+    print("   If Core is running, restart it from Settings > System > Restart Home Assistant.")
     print("4. Sign in as an administrator and open 3D Home in the sidebar.")
     print("Configuration YAML and saved .storage data were not changed. Home Assistant was not restarted.")
 

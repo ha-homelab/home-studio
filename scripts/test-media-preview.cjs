@@ -1,31 +1,125 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 function fixture(){
- const nodes=new Map();
- const element=tag=>({tag,hidden:false,style:{},dataset:{},children:[],attributes:{},
+ const nodes=new Map(),loads=[];
+ const element=tag=>({tag,hidden:false,isConnected:true,style:{},dataset:{},children:[],attributes:{},listeners:new Map(),
   append(...children){this.children.push(...children)},remove(){this.removed=true},
+  addEventListener(type,listener){if(!this.listeners.has(type))this.listeners.set(type,new Set());this.listeners.get(type).add(listener)},
+  removeEventListener(type,listener){this.listeners.get(type)?.delete(listener)},
   getAttribute(key){return key==='src'?this.src:this.attributes[key]},setAttribute(key,value){this.attributes[key]=value},removeAttribute(key){delete this[key];delete this.attributes[key]},
   getBoundingClientRect(){return {left:100,top:20,width:200,height:120}},
   querySelectorAll(tag){return this.children.filter(child=>child.tag===tag)},querySelector(tag){return this.querySelectorAll(tag)[0]}});
- const context=vm.createContext({document:{createElement:element,createElementNS:(ns,tag)=>element(tag)},
+ const item={id:'tv',name:'Study TV',entity_id:'media_player.study',room:'study',position_m:{x:0,y:0,z:0},dimensions_m:{height:1}};
+ class Image{constructor(){this.naturalWidth=320;this.naturalHeight=180;loads.push(this)}removeAttribute(key){delete this[key]}}
+ const context=vm.createContext({document:{createElement:element,createElementNS:(ns,tag)=>element(tag)},Image,
   $:id=>{if(!nodes.has(id))nodes.set(id,element('div'));return nodes.get(id)},
-  tvFrames:new Map(),cameraPreviews:new Map(),dismissedCameraEvents:new Map(),items:[],objectsById:new Map(),
-  model:{},xm:x=>x,zm:z=>z,lowerFloorContext:{visible:true},root:{children:[]},objectGroup:{children:[]},THREE:{Vector3:class{constructor(x=0,y=0,z=0){Object.assign(this,{x,y,z})}project(){return this}}}});
+  tvFrames:new Map(),cameraPreviews:new Map(),dismissedCameraEvents:new Map(),items:[item],objectsById:new Map(),
+  haConnected:true,haStates:{'media_player.study':{state:'playing'}},homeView:{},window:{requestModelRender(){}},
+  model:{tv_entities:{tv:item.entity_id}},xm:x=>x,zm:z=>z,lowerFloorContext:{visible:true},root:{children:[]},objectGroup:{children:[]},THREE:{Vector3:class{constructor(x=0,y=0,z=0){Object.assign(this,{x,y,z})}project(){return this}}}});
  vm.runInContext(fs.readFileSync('media-preview.js','utf8'),context);
- const item={id:'tv',name:'Study TV',room:'study',position_m:{x:0,y:0,z:0},dimensions_m:{height:1}};
  const update=(state='off',extra={})=>context.updateTVPreviews([{item,state,busy:false,enabled:true,details(){},power(){},...extra}]);
- return {context,nodes,element,item,update};
+ return {context,nodes,element,item,update,loads};
 }
+
+const artworkJPEG='data:image/jpeg;base64,/9j/YXJ0';
+function artworkFixture(){
+ const fixtureValue=fixture(),{context:c,update,item,nodes}=fixtureValue;
+ delete c.model.tv_entities;
+ const media={title:'A song',artist:'An artist',album:'An album'};
+ c.homeView.refreshTVPreviews=()=>update('on',{media});
+ update('on',{media});
+ return {...fixtureValue,media,card:nodes.get('homeTVs').children[0],
+  send:(identity='artwork-1',image=artworkJPEG)=>c.window.applyMediaArtwork({[item.id]:{entity_id:item.entity_id,identity,image}})};
+}
+
+test('saved media players show decoded HA artwork and bounded text without a TV screen',()=>{
+ const {card,loads,send,update,media}=artworkFixture(),[image,status]=card.children;
+ send();assert.equal(loads.length,1);assert.equal(image.hidden,true);assert.equal(card.dataset.compact,'true');
+ loads[0].onload();assert.equal(image.src,artworkJPEG);assert.equal(image.alt,'Study TV cover art');
+ assert.equal(card.dataset.mediaKind,'cover');assert.equal(card.dataset.compact,'false');assert.equal(status.textContent,'A song · An artist · An album');assert.equal(status.hidden,false);
+ send();assert.equal(loads.length,1,'Repeated snapshots reuse an already decoded image');
+ update('on',{media:{title:'<img src=x onerror=alert(1)>',artist:'a'.repeat(500)}});
+ assert.equal(status.textContent,'<img src=x onerror=alert(1)> · '+'a'.repeat(200));
+ update('off',{media});assert.equal(image.hidden,true);assert.equal(card.dataset.compact,'true');assert.equal(status.textContent,'Media player is off');
+});
+
+test('artwork switches clear old covers immediately and reject late decodes',()=>{
+ const {card,loads,send,context:c}=artworkFixture(),image=card.children[0];
+ send();loads[0].onload();assert.equal(image.src,artworkJPEG);
+ send('artwork-2',artworkJPEG+'Mg==');const late=loads[1].onload;
+ assert.equal(image.src,undefined,'The previous media identity must disappear before the next decode');
+ send('artwork-3',artworkJPEG+'Mw==');late();assert.equal(image.src,undefined);
+ loads[2].onload();assert.equal(image.src,artworkJPEG+'Mw==');
+ c.window.applyMediaArtwork({});assert.equal(image.src,undefined);
+ send('artwork-4');const afterClear=loads[3].onload;c.window.applyMediaArtwork({});afterClear();assert.equal(image.src,undefined);
+});
+
+test('same-media transport and decode failures retain a valid cover, while invalid URLs never load',()=>{
+ const {card,loads,send,context:c,item}=artworkFixture(),image=card.children[0];
+ send();loads[0].onload();
+ c.window.applyMediaArtwork({[item.id]:{entity_id:item.entity_id,identity:'artwork-1'}});assert.equal(image.src,artworkJPEG);
+ send('artwork-1',artworkJPEG+'Mg==');loads[1].onerror();assert.equal(image.src,artworkJPEG);
+ for(const bad of ['https://example.test/image.jpg','data:image/svg+xml;base64,YQ==','data:image/png;base64,YQ==',artworkJPEG+'!','data:image/jpeg;base64,'+'a'.repeat(250000)])send('artwork-1',bad);
+ assert.equal(loads.length,2);assert.equal(image.src,artworkJPEG);
+ send('artwork-1',artworkJPEG+'Mw==');loads[2].naturalWidth=513;loads[2].onload();assert.equal(image.src,artworkJPEG);
+ send('artwork-2',null);assert.equal(image.src,undefined);
+});
+
+test('off, unavailable, restored, disconnected, removed and rebound entities reject stale artwork',()=>{
+ for(const change of ['off','unavailable','unknown','restored','disconnected','removed','rebound']){
+  const {card,loads,send,context:c,item,update}=artworkFixture(),image=card.children[0];
+  send();const late=loads[0].onload;
+  if(change==='restored')c.haStates[item.entity_id].restored=true;
+  else if(change==='disconnected')c.haConnected=false;
+  else if(change==='removed')c.items=[];
+  else if(change==='rebound')c.items=[{...item,entity_id:'media_player.new'}];
+  else c.haStates[item.entity_id].state=change;
+  update('on');late();assert.equal(image.src,undefined,change);
+  send();assert.equal(loads.length,1,change+' does not decode another stale image');
+ }
+});
+
+test('artwork messages cannot bind unrelated entities or override an existing TV snapshot',()=>{
+ const {card,loads,send,context:c,item,update}=artworkFixture(),image=card.children[0];
+ c.window.applyMediaArtwork({other:{entity_id:item.entity_id,identity:'artwork-1',image:artworkJPEG},tv:{entity_id:'media_player.other',identity:'artwork-1',image:artworkJPEG}});
+ assert.equal(loads.length,0);
+ send();loads[0].onload();c.tvFrames.set(item.id,{image:'data:image/jpeg;base64,c25hcHNob3Q='});update('on');
+ assert.equal(image.src,'data:image/jpeg;base64,c25hcHNob3Q=');assert.equal(image.alt,'Study TV picture');
+ assert.equal(card.dataset.mediaKind,'snapshot');assert.equal(card.children[1].hidden,true);
+});
 test('TV cards reuse frames, show truthful off/unknown states and disable pending power',()=>{
  const {context:c,nodes,update}=fixture();
  c.tvFrames.set('tv',{image:'data:image/jpeg;base64,frame'});update('on');
  const card=nodes.get('homeTVs').children[0],[image,status,caption]=card.children;
  assert.equal(image.src,'data:image/jpeg;base64,frame');assert.equal(status.hidden,true);
+ assert.equal(caption.children[1].title,'Turn off');assert.equal(caption.children[1].attributes['aria-label'],'Turn off Study TV');
  update('off');assert.equal(image.hidden,true);assert.equal(image.src,undefined);assert.equal(status.textContent,'TV is off');assert.equal(caption.children[1].disabled,false);
+ assert.equal(caption.children[1].title,'Turn on');
  update('off',{busy:true});assert.equal(caption.children[1].disabled,true);assert.match(status.textContent,/Waiting/);
  update('disconnected',{enabled:false});assert.equal(caption.children[0].disabled,true);assert.equal(caption.children[1].disabled,true);
  update('on');assert.equal(nodes.get('homeTVs').children.length,1);
  c.positionMediaPreviews({matrixWorld:{elements:[]},projectionMatrix:{elements:[]}}, {width:1200,height:700}, '');assert.equal(nodes.get('homeMediaLinks').children.length,1);
  c.updateTVPreviews([]);assert.equal(card.removed,true);assert.equal(nodes.get('homeMediaLinks').children[0].removed,true);
+});
+test('off and pictureless media reuse a compact accessible launcher, and real images restore the card',()=>{
+ for(const kind of ['tv','player']){
+  const {context:c,nodes,update,item}=fixture();if(kind==='player')delete c.model.tv_entities;
+  let commands=0;const command=()=>commands++,power=()=>commands++;
+  update('off',{command,power,media:{state:'off',supported_features:128}});
+  const card=nodes.get('homeTVs').children[0],launcher=card.children.find(child=>child.className==='tv-preview-launcher');
+  assert.ok(launcher,kind);assert.equal(card.dataset.compact,'true',kind);assert.equal(launcher.hidden,false);
+  assert.equal(launcher.getAttribute('aria-label'),'Study TV · Media controls');
+  assert.equal(launcher.getAttribute('aria-haspopup'),'dialog');assert.equal(launcher.getAttribute('aria-expanded'),'false');
+  const listenerCount=()=>[...launcher.listeners.values()].reduce((count,listeners)=>count+listeners.size,0),initialListeners=listenerCount();
+  assert.ok(initialListeners>0);
+  for(let index=0;index<20;index++)update(index%2?'off':'on',{command,power,media:{state:index%2?'off':'playing',supported_features:128|256}});
+  assert.equal(nodes.get('homeTVs').children.length,1);assert.equal(card.children.filter(child=>child.className==='tv-preview-launcher').length,1);
+  assert.equal(listenerCount(),initialListeners);assert.equal(commands,0,'Refresh and mode changes never send commands');
+  c.tvFrames.set(item.id,{image:'data:image/jpeg;base64,c25hcHNob3Q='});update('on',{command,power});
+  assert.equal(card.dataset.compact,'false');assert.equal(launcher.hidden,true);assert.equal(card.children[0].hidden,false);
+  assert.equal(card.children[0].src,'data:image/jpeg;base64,c25hcHNob3Q=');
+  c.tvFrames.delete(item.id);update('on',{command,power});
+  assert.equal(card.dataset.compact,'true');assert.equal(launcher.hidden,false);assert.equal(card.children[0].src,undefined);
+ }
 });
 test('room filtering hides callouts and removes their leaders',()=>{
  const {context:c,nodes,update}=fixture();update();const camera={matrixWorld:{elements:[]},projectionMatrix:{elements:[]}};
@@ -58,11 +152,11 @@ test('leaders contain only horizontal and vertical runs, including above/below c
  }
 });
 test('host restricts TV power to explicit actions on saved media entities and serializes requests',async()=>{
- let Panel;const context=vm.createContext({HTMLElement:class{},customElements:{get(){},define(name,value){Panel=value}}});
+ let Panel;const context=vm.createContext({localStorage:{getItem(){return null;}},HTMLElement:class{},customElements:{get(){},define(name,value){Panel=value}}});
  vm.runInContext(fs.readFileSync('custom_components/home_floorplan/static/panel.js','utf8'),context);
  const messages=[],calls=[];let complete;
- const panel=Object.assign(Object.create(Panel.prototype),{generation:1,savedItems:[{entity_id:'media_player.study'},{entity_id:'light.study'}],commands:new Set(),port:{postMessage:m=>messages.push(m)},notice(){},
-  _hass:{connected:true,states:{'media_player.study':{state:'off'},'light.study':{state:'off'}},callService:(...args)=>{calls.push(args);return new Promise(resolve=>complete=resolve)}}});
+ const panel=Object.assign(Object.create(Panel.prototype),{generation:1,readableEntities:new Set(['media_player.study','light.study']),controllableEntities:new Set(['media_player.study','light.study']),savedItems:[{entity_id:'media_player.study'},{entity_id:'light.study'}],commands:new Set(),port:{postMessage:m=>messages.push(m)},notice(){},
+  _hass:{user:{id:'fixture-admin',is_admin:true},connected:true,states:{'media_player.study':{state:'off'},'light.study':{state:'off'}},callService:(...args)=>{calls.push(args);return new Promise(resolve=>complete=resolve)}}});
  const send=(entity_id,action)=>panel.handleViewerMessage({type:'tv_power',entity_id,action,request_id:'request'},1);
  for(const [id,action] of [['media_player.other','turn_on'],['light.study','turn_on'],['media_player.study','play_media'],['media_player.study','toggle']])send(id,action);
  await Promise.resolve();assert.equal(calls.length,0);assert.equal(messages.length,4);assert.ok(messages.every(message=>message.ok===false));

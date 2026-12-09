@@ -1,0 +1,47 @@
+name: Acceptance schedule heartbeat
+# A nightly run that never starts cannot fail, so nothing reports it. The
+# morning pass starts the full tier when the previous nightly slot has no
+# scheduled run (the scheduler started one 8h47m late, which is not a miss).
+# The afternoon pass fails when today's slot still has none, so a skipped night
+# is reported the same day instead of after two days.
+on:
+  workflow_dispatch: {}
+  schedule:
+    - cron: '43 5 * * *'
+    - cron: '0 16 * * *'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  catch-up:
+    name: Start the full tier when the nightly slot was missed
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '43 5 * * *'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Start a full-tier run when the nightly slot was missed
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/check-acceptance-schedule.py --dispatch-missing --slot 03:17 --grace-hours 12
+
+  daily:
+    name: Require today's scheduled acceptance run
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 16 * * *'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Require the scheduled run for today's slot
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/check-acceptance-schedule.py --slot 03:17 --grace-hours 12
