@@ -67,8 +67,7 @@ ownership, hotfixes and rollback. This document is the operational runbook.
 
 During rollout, checks and builds run but public candidate publication is disabled
 until repository variable `RELEASE_CHANNELS_ENABLED=true`. Enable it only after
-required release reviewers are configured and legacy production webhooks have
-been migrated. This prevents the first nightly/beta from reaching an old auto-deploy
+legacy production webhooks have been migrated. This prevents the first nightly/beta from reaching an old auto-deploy
 handler. Manual beta/RC/stable requests fail with an explicit configuration error
 until enabled; build-only nightlies remain available in Actions artifacts.
 
@@ -153,9 +152,9 @@ python3 scripts/release.py stable --rc v1.2.3-rc.1 --dry-run
 python3 scripts/release.py stable --rc v1.2.3-rc.1
 ```
 
-Approve the pending `release` environment in GitHub Actions. The publisher checks
-that reviewers are configured, verifies the RC's successful run/attempt, default
-branch ancestry, Release gate, immutable evidence and every payload checksum.
+The stable job publishes without a reviewer approval. The publisher verifies the
+RC's successful run/attempt, default branch ancestry, Release gate, immutable
+evidence and every payload checksum.
 Stable `vX.Y.Z` copies the tested RC bytes without rebuilding. No override or
 force-tag option exists. Expired/missing evidence requires a new RC. A partial
 upload remains an unpublished draft; inspect it before any manual recovery.
@@ -263,7 +262,7 @@ Release jobs install and check the exact native GitHub CLI before GitHub API ope
 
 For public repositories, merge and verify the workflows before enabling the
 additive Terraform **CI gate** ruleset. Where release/deployment workflows use
-environments, configure reviewers and default-branch-only policies. The governance
+environments, configure default-branch-only policies. The governance
 repositories contain `release-standards.tf` and opt-in examples for public
 repositories only. Do not extend these requirements to private repositories by
 buying a plan or to workflows that have not landed.

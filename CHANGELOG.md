@@ -32,6 +32,10 @@
 
 ### Changed
 
+- Stable releases publish without a reviewer approval. The `release` environment
+keeps its default-branch policy, and the publisher still checks the accepted RC,
+the Release gate, the immutable evidence and every payload checksum, but the
+promotion starts when the request starts instead of waiting for a person.
 - Pull request validation now requires a reviewed `core` acceptance tier of 25
 executions: all three engines at the current Playwright snapshot, the installed
 Chrome stable channel, native Firefox stable and ESR, native Waterfox 6.7.6 and
