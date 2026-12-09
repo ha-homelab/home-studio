@@ -166,5 +166,39 @@
         ".github/release-tests/test_release_import_modes.py"
       ]
     }
+  ],
+  "local_divergences": [
+    {
+      "consumer_commit": "cf1bed0da430bca7ae471bc0d834e46b7ab58149",
+      "consumer_pull_request": 206,
+      "date": "2026-12-09",
+      "description": "Stable publication does not wait for a reviewer approval. require_reviewers() is gone from the vendored release toolkit, and the release environment keeps only its branch policy. The three scripts below are rendered by scripts/install_release.py, so a render from a toolkit revision without this change restores the reviewer check and stable promotion fails.",
+      "supersedes_recorded_sha256": {
+        "scripts/release_control.py": "7808464f92c4965c086b171520e96b252290e3034a102995b2be2d074f1c7e10"
+      },
+      "current_sha256": {
+        "scripts/release_control.py": "c79b709a28232072a2548f0d4c8fa515aa13f307f64ff54c6f31111d562a9bc7",
+        "scripts/release_versioned.py": "edf871b0e90775bc58b9710e900b2d75a9f85fe495efcdbb2d1fdb462a35f46f",
+        "scripts/release.py": "a9c553c92eb2e3ded1cd34d809b480fd1042c9c59645429634391a7d7f05e8d0",
+        ".github/release-tests/test_release_control.py": "3b29d7f0c1090944a284b96f04b6c894a474f816b7b10d108399ea208947f6aa",
+        ".github/release-tests/test_versioned_release.py": "699d7eedfa70d18c4fa088e1f6b56ab8b3dfb69d8562dcb6c5c1b832c7cfca65",
+        ".github/release-tests/test_release_client_consumer.py": "f502136db154c366c449c6842459a42e1540de29c1f58b0d6dc6d2e0d62b9d8c"
+      },
+      "documented_files": [
+        "RELEASING.md",
+        "docs/release-workflow.md",
+        "CHANGELOG.md"
+      ],
+      "upstream": {
+        "repository": "victron-venus/venus-os-ci-toolkit",
+        "target_paths": [
+          "scripts/release_control.py",
+          "scripts/release_versioned.py",
+          "scripts/release.py"
+        ],
+        "required_change": "Remove require_reviewers() and its two calls in the promotion path, remove the three stable-only reviewer calls in release_versioned.py, make release.py doctor() report the release environment instead of failing, and carry the exported release tests and release docs with it."
+      },
+      "render_guard": "Land the change in the toolkit and pin the new toolkit revision before any scripts/install_release.py render. Until then, a render restores require_reviewers(), and every stable request fails at the gate because the release environment has no reviewers. Do not refresh the recorded hashes or the generated_sha256 of these files without the upstream change."
+    }
   ]
 }
