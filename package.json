@@ -1,0 +1,12 @@
+{
+  "name": "home-studio-checks",
+  "private": true,
+  "description": "Development-only browser checks for the static Home Studio planner",
+  "scripts": {
+    "test:planner": "node scripts/test-furniture-editor.cjs"
+  },
+  "devDependencies": {
+    "home-assistant-js-websocket": "9.9.0",
+    "playwright": "1.64.0"
+  }
+}
