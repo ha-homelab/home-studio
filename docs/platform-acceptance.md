@@ -888,15 +888,22 @@ recorded job completed with no steps and concluded `cancelled` or `failure`.
 A lane that recorded a failing step is a real failure and is never retried, and
 no Windows or Linux lane is ever retried, because neither has the documented
 capacity constraint. One driver is keyed on each run id and is never cancelled
-in progress, so two drivers cannot request the same rerun at once. The driver
-job has 300 minutes and the script has 16200 seconds.
+in progress, so two drivers cannot request the same rerun at once.
 
-At most ten attempts are made, read from `run_attempt`. Each attempt has 1800
-seconds to record the lane's result, polled every 20 seconds. A throttle,
-gateway or dropped-connection answer is retried within the driver's budget.
-Once the attempts or the budget are spent the run keeps its red conclusion and
-the verdict's documented tolerance is unchanged; the driver ends with a warning
-and changes no acceptance result.
+Each dispatch makes one attempt. It requests the rerun, waits until GitHub
+records the new attempt, and ends; the verdict of that attempt dispatches the
+next driver while a lane is still lost. One job therefore never waits for the
+whole chain, and drivers of one run do not queue behind a job that is already
+waiting. The driver job has 30 minutes, and the script waits at most 900 seconds
+for the run to complete and for the new attempt to appear, polling every 20
+seconds.
+
+At most ten attempts are made, read from the run's own `run_attempt`: a driver
+requests nothing once that number reaches ten. A throttle, gateway or
+dropped-connection answer is retried within the request's own budget. Once the
+attempts are spent the run keeps its red conclusion and the verdict's documented
+tolerance is unchanged; the driver ends with a warning and changes no acceptance
+result.
 
 A rerun repeats the whole lane inventory under a higher attempt number, and the
 jobs API lists every attempt. `scripts/acceptance-capacity.py` therefore reads

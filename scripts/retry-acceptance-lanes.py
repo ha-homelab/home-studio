@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ask GitHub again for a runner that a lost acceptance lane never received.
+"""Ask GitHub once for a runner that a lost acceptance lane never received.
 
 A GitHub-hosted macOS arm64 runner is sometimes never provisioned. The lane is
 then cancelled before its first step, records no step at all, and the whole run
@@ -11,18 +11,19 @@ minutes after it was queued, with no runner name and no steps.
 A cancellation is not a validation result, so this command asks for the same
 workflow run again through `rerun-failed-jobs`. That request repeats the failed
 and cancelled jobs of the run, so it asks GitHub for the same runner again, with
-the same lane name, the same browser pins and the same assertions. It retries up
-to `--max-attempts` times, which is read from the run's own attempt number, and
-never retries a real failure: a lane whose recorded step did not pass is a
-result, and asking again would only repeat it. A lane on Windows or Linux is not
-retried either, because only macOS arm64 provisioning has the documented
-capacity constraint.
+the same lane name, the same browser pins and the same assertions.
+
+Each dispatch makes exactly one attempt. The verdict of the attempt this request
+starts dispatches the next driver if a lane is still lost, so one job never waits
+for the whole chain, and drivers of the same run do not queue behind a job that
+is already waiting. The run's own attempt number caps the chain: no request is
+made once `--max-attempts` is reached.
 
 Only a lost macOS lane is worth another attempt, so the command stays silent
-when every lane recorded a result. Spending the attempts or the budget is a
-warning, not an error: the run keeps its red conclusion, which is the truth
-after ten attempts. A refused rerun, or a run the API cannot describe, fails the
-command, because another attempt cannot fix that.
+when every lane recorded a result. Spending the attempts is a warning, not an
+error: the run keeps its red conclusion, which is the truth after the last
+attempt. A refused rerun, or a run the API cannot describe, fails the command,
+because another attempt cannot fix that.
 
 The jobs API lists every attempt with `filter=all`, so `acceptance-capacity.py`
 reads the latest attempt of each lane; a lane that a later attempt collected
@@ -44,8 +45,8 @@ SCRIPTS = Path(__file__).resolve().parent
 API = 'https://api.github.com'
 API_VERSION = '2022-11-28'
 MACOS_PREFIX = 'macos-'
-# The default total budget stays inside the job that starts this command.
-DEFAULT_BUDGET = 16200
+# The attempts one run may reach, counted from the run's own attempt number.
+DEFAULT_MAX_ATTEMPTS = 10
 
 
 def _capacity():
@@ -179,71 +180,54 @@ def wait_attempt(repository, run_id, token, attempt, timeout, interval=20,
         sleep(interval)
 
 
-def attempt_jobs(repository, run_id, token, attempt, opener=urllib.request.urlopen):
-    """Read the jobs of one attempt, so an older attempt cannot decide it."""
-    return [job for job in capacity.fetch_jobs(repository, run_id, token, opener=opener)
-            if (job.get('run_attempt') or 0) >= attempt]
+def request_next_attempt(repository, run_id, token, max_attempts=DEFAULT_MAX_ATTEMPTS,
+                         settle_timeout=900, wait_interval=20, attempt_timeout=300,
+                         lanes=None, clock=time.monotonic, sleep=time.sleep,
+                         opener=urllib.request.urlopen):
+    """Make one attempt: request this run again while macOS lanes are lost.
 
-
-def retry_lost(repository, run_id, token, max_attempts=10, wait_timeout=1800,
-               wait_interval=20, budget=DEFAULT_BUDGET, settle_timeout=900,
-               attempt_timeout=300, lanes=None, clock=time.monotonic,
-               sleep=time.sleep, opener=urllib.request.urlopen):
-    """Request the runner again until every lost lane records, or attempts end.
-
-    `settle_timeout` bounds one wait for the run to become complete, the new
-    attempt to appear and its lost lanes to record. The attempts are counted
-    from the run's own attempt number, so a process that is started by each
-    completed attempt cannot exceed the reviewed total either.
+    The result is final for this dispatch. Nothing here waits for the retried
+    lanes or for a second loss: the verdict of the attempt this request starts
+    dispatches the driver that makes the next attempt, so the attempt cap is the
+    run's own `run_attempt` rather than one job's clock.
     """
     lanes = capacity.required_lanes() if lanes is None else lanes
-    deadline = clock() + budget
-    history = []
     run = retrying(lambda: read_run(repository, run_id, token, opener=opener),
                    attempt_timeout, wait_interval, clock, sleep,
                    f'Reading run {run_id}')
     attempt = run['run_attempt']
-    while True:
-        jobs = capacity.fetch_jobs(repository, run_id, token, opener=opener)
-        lost = lost_lanes(lanes, jobs)
-        if not lost:
-            return {'run_id': run_id, 'attempt': attempt, 'history': history,
-                    'lost': [], 'reason': 'every lane recorded a result'}
-        history.append({'attempt': attempt, 'lost': lost})
-        for item in lost:
-            print(f'::warning::Attempt {attempt}: {item["name"]} never started on '
-                  f'{item["host"]} ({item["conclusion"]})')
-        if attempt >= max_attempts:
-            return {'run_id': run_id, 'attempt': attempt, 'history': history, 'lost': lost,
-                    'reason': f'the {max_attempts} documented attempts did not obtain the runner'}
-        if clock() >= deadline:
-            return {'run_id': run_id, 'attempt': attempt, 'history': history, 'lost': lost,
-                    'reason': 'the retry budget is spent'}
-        settle = max(1, min(settle_timeout, int(deadline - clock())))
-        wait_completed(repository, run_id, token, settle, wait_interval, clock, sleep, opener)
-        retrying(lambda: rerun_failed_jobs(repository, run_id, token, opener=opener),
-                 attempt_timeout, wait_interval, clock, sleep,
-                 f'Requesting attempt {attempt + 1} of run {run_id}')
-        attempt = wait_attempt(repository, run_id, token, attempt, settle,
-                              wait_interval, clock, sleep, opener)
-        # Wait for the lanes this attempt was asked to collect, and never for
-        # the whole matrix: a lane that already passed is not repeated.
-        capacity.watch([{'name': item['name'], 'host': item['host']} for item in lost],
-                       lambda: attempt_jobs(repository, run_id, token, attempt, opener),
-                       timeout=max(1, min(wait_timeout, int(deadline - clock()))),
-                       interval=wait_interval, clock=clock, sleep=sleep)
+    jobs = capacity.fetch_jobs(repository, run_id, token, opener=opener)
+    lost = lost_lanes(lanes, jobs)
+    result = {'run_id': run_id, 'attempt': attempt, 'lost': lost, 'requested': None,
+              'reason': ''}
+    if not lost:
+        result['reason'] = 'every lane recorded a result'
+        return result
+    if attempt >= max_attempts:
+        result['reason'] = (f'the {max_attempts} documented attempts did not obtain '
+                            'the runner')
+        return result
+    wait_completed(repository, run_id, token, settle_timeout, wait_interval,
+                   clock, sleep, opener)
+    retrying(lambda: rerun_failed_jobs(repository, run_id, token, opener=opener),
+             attempt_timeout, wait_interval, clock, sleep,
+             f'Requesting attempt {attempt + 1} of run {run_id}')
+    result['requested'] = wait_attempt(repository, run_id, token, attempt,
+                                      settle_timeout, wait_interval, clock, sleep, opener)
+    return result
 
 
 def render(result):
-    """Describe every attempt and what it lost, for the log and the summary."""
-    lines = [f'- Attempts recorded: {len(result["history"])}']
-    for item in result['history']:
-        names = ', '.join(lost['name'] for lost in item['lost'])
-        lines.append(f'- Attempt {item["attempt"]}: never provisioned on macOS: {names}')
+    """Describe the attempt this dispatch inspected and the request it made."""
+    lines = [f'- Attempt inspected: {result["attempt"]}']
     if result['lost']:
         names = ', '.join(lost['name'] for lost in result['lost'])
+        lines.append(f'- Never provisioned on macOS: {names}')
+    if result['requested'] is not None:
+        lines.append(f'- Requested attempt {result["requested"]}; its verdict decides '
+                     'whether another attempt is needed.')
+    elif result['lost']:
         lines.append('')
-        lines.append(f'Still without a runner after attempt {result["attempt"]}: {names}')
         lines.append(f'Reason: {result["reason"]}. The run keeps its red conclusion.')
     else:
         lines.append('')
@@ -256,17 +240,13 @@ def main(argv=None):
     parser.add_argument('--run-id', default=os.environ.get('GITHUB_RUN_ID', ''),
                         help='The acceptance run whose lost runners are requested again')
     parser.add_argument('--repository', default=os.environ.get('GITHUB_REPOSITORY', ''))
-    parser.add_argument('--max-attempts', type=int, default=10,
+    parser.add_argument('--max-attempts', type=int, default=DEFAULT_MAX_ATTEMPTS,
                         help='Attempt number this run may reach (default: 10)')
-    parser.add_argument('--wait-timeout', type=int, default=1800,
-                        help='Seconds to wait for the retried lanes to record (default: 1800)')
     parser.add_argument('--wait-interval', type=int, default=20)
     parser.add_argument('--attempt-timeout', type=int, default=300,
                         help='Seconds to keep retrying an API call that did not succeed')
     parser.add_argument('--settle-timeout', type=int, default=900,
                         help='Seconds to wait for the run to complete and the attempt to appear')
-    parser.add_argument('--budget', type=int, default=DEFAULT_BUDGET,
-                        help='Seconds this command may spend in total')
     args = parser.parse_args(argv)
     token = os.environ.get('GITHUB_TOKEN', '')
     if not args.repository or not str(args.run_id).isdigit() or not token:
@@ -277,12 +257,15 @@ def main(argv=None):
         print('::error::--max-attempts must be at least one attempt')
         return 1
     try:
-        result = retry_lost(args.repository, int(args.run_id), token,
-                            args.max_attempts, args.wait_timeout, args.wait_interval,
-                            args.budget, args.settle_timeout, args.attempt_timeout)
+        result = request_next_attempt(args.repository, int(args.run_id), token,
+                                     args.max_attempts, args.settle_timeout,
+                                     args.wait_interval, args.attempt_timeout)
     except (urllib.error.URLError, ValueError, OSError, TimeoutError) as error:
         print(f'::error::Cannot request the lost runners of run {args.run_id}: {error}')
         return 1
+    for item in result['lost']:
+        print(f'::warning::Attempt {result["attempt"]}: {item["name"]} never started on '
+              f'{item["host"]} ({item["conclusion"]})')
     summary = render(result)
     print(summary)
     step_summary = os.environ.get('GITHUB_STEP_SUMMARY')
