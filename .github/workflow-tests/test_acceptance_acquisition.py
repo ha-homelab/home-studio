@@ -125,15 +125,16 @@ class AttemptTests(unittest.TestCase):
 
     def test_the_workflow_leaves_the_attempt_cap_to_the_script(self):
         command = step_commands(retry_job())[0]['run']
-        for option in ('--max-attempts', '--budget'):
-            self.assertNotIn(option, command)
+        self.assertNotIn('--max-attempts', command)
 
-    def test_the_job_outlives_every_attempt_it_may_request(self):
+    def test_the_job_holds_one_attempt_and_the_wait_for_it_to_appear(self):
         job = retry_job()
-        self.assertEqual(job['timeout-minutes'], '300')
+        # One attempt per dispatch: the next driver is started by the verdict of
+        # the attempt this job requests, so no job waits for the whole chain.
+        self.assertEqual(job['timeout-minutes'], '30')
         self.assertEqual(job['runs-on'], 'ubuntu-24.04')
-        budget = script_defaults('budget')
-        self.assertLess(budget, 300 * 60, 'the script must stop before the job timeout')
+        settle = script_defaults('settle-timeout')
+        self.assertLess(settle, 30 * 60, 'the script must stop before the job timeout')
 
     def test_the_job_has_no_matrix_or_called_acceptance_workflow(self):
         job = retry_job()
