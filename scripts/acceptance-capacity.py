@@ -54,6 +54,10 @@ DISPLAY_NAMES = {
     'native-browser': 'Native browser ({os}, {id})',
     'safari': 'Safari ({os}, installed stable)',
 }
+# The driver that asks GitHub for a runner a macOS lane never received. It is
+# dispatched explicitly: this run is created with the repository token, so its
+# completion raises no `workflow_run` event that could start one.
+ACQUISITION_WORKFLOW = 'acceptance-acquisition.yml'
 PASSING_STEP_RESULTS = {'success', 'skipped', 'neutral'}
 LOST_JOB_CONCLUSIONS = {'cancelled', 'failure'}
 # The jobs API answers these while it is briefly unavailable or throttling, so
@@ -279,6 +283,31 @@ def cancel_run(repository, run_id, token, opener=urllib.request.urlopen):
     return True
 
 
+def start_acquisition(repository, run_id, token, ref='main',
+                      workflow=ACQUISITION_WORKFLOW, opener=urllib.request.urlopen):
+    """Start the driver that requests these lost runners again.
+
+    A dispatch carries the run it describes, so the driver asks for that run's
+    failed and cancelled jobs again. A refusal or a transport failure is
+    reported, never raised: the verdict already recorded the loss, and a retry
+    that could not be requested must not turn a tolerated loss into a failure
+    of the lane results.
+    """
+    request = urllib.request.Request(
+        f'https://api.github.com/repos/{repository}/actions/workflows/{workflow}/dispatches',
+        data=json.dumps({'ref': ref, 'inputs': {'run-id': str(run_id)}}).encode('utf-8'),
+        method='POST',
+        headers={'Accept': 'application/vnd.github+json',
+                 'Authorization': 'Bearer ' + token,
+                 'X-GitHub-Api-Version': API_VERSION})
+    try:
+        with opener(request, timeout=30) as response:
+            response.read()
+    except (urllib.error.URLError, OSError):
+        return False
+    return True
+
+
 def render(outcome):
     lines = [
         f'- Required lanes: {outcome["required"]}',
@@ -311,6 +340,10 @@ def main(argv=None):
     parser.add_argument('--wait-interval', type=int, default=20)
     parser.add_argument('--cancel-decided-run', action='store_true',
                         help='Cancel the judged run once a definite failure is recorded')
+    parser.add_argument('--start-acquisition', action='store_true',
+                        help='Start the driver that requests a tolerated lost runner again')
+    parser.add_argument('--acquisition-ref', default='main',
+                        help='Default branch the acquisition driver is dispatched from')
     args = parser.parse_args(argv)
     configured = os.environ.get('REQUIRED_LANES', '').strip()
     try:
@@ -349,6 +382,16 @@ def main(argv=None):
         print(f'::warning::Tolerated capacity loss: {item["name"]} never started on {item["host"]} ({item["conclusion"]})')
     for item in outcome['failures']:
         print(f'::error::{item}')
+    if args.start_acquisition and outcome['capacity']:
+        # The loss is tolerated, so the run can end green while this lane has no
+        # result. Asking GitHub for that runner again is the only way to collect
+        # it, and a driver that could not be started is reported here.
+        if start_acquisition(repository, int(run_id), token, args.acquisition_ref):
+            print(f'::notice::Started {ACQUISITION_WORKFLOW} to request '
+                  f'{len(outcome["capacity"])} lost runner(s) again')
+        else:
+            print(f'::warning::Could not start {ACQUISITION_WORKFLOW}, so these lanes '
+                  'record no result until the run is re-run')
     summary = render(outcome)
     print(summary)
     step_summary = os.environ.get('GITHUB_STEP_SUMMARY')
