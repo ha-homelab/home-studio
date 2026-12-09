@@ -779,12 +779,15 @@ class PlatformAcceptanceTests(unittest.TestCase):
         self.assertNotIn('continue-on-error', verdict)
         self.assertEqual(verdict.get('if'), GUARD_IF)
         self.assertEqual(verdict.get('timeout-minutes'), '10')
-        self.assertEqual(verdict.get('permissions'), {'contents': 'read', 'actions': 'read'})
+        # A tolerated loss starts the driver that asks for the lost runner
+        # again, which is a dispatch of another workflow.
+        self.assertEqual(verdict.get('permissions'), {'contents': 'read', 'actions': 'write'})
         self.assertEqual(verdict.get('needs'), [GUARD, 'matrix', *LANES])
         runs = [step for step in verdict['steps'] if 'run' in step]
         self.assertEqual(len(runs), 1)
         self.assertEqual(runs[0].get('run'),
-                         'python3 ' + VERDICT_SCRIPT + ' --tier "$ACCEPTANCE_TIER"')
+                         'python3 ' + VERDICT_SCRIPT + ' --tier "$ACCEPTANCE_TIER" '
+                         '--start-acquisition --acquisition-ref main')
         self.assertEqual(runs[0].get('env'), {'GITHUB_TOKEN': '${{ github.token }}'})
         self.assertEqual(acceptance.get('env'),
                          {'ACCEPTANCE_TIER': "${{ inputs.tier || 'full' }}"})
@@ -802,6 +805,7 @@ class PlatformAcceptanceTests(unittest.TestCase):
             ('verdict', VERDICT, 'if', '${{ success() }}'),
             ('verdict', VERDICT, 'timeout-minutes', '15'),
             ('verdict', VERDICT, 'permissions', {'contents': 'read'}),
+            ('verdict', VERDICT, 'permissions', {'contents': 'read', 'actions': 'read'}),
             ('verdict', VERDICT, 'needs', ['matrix', 'install', 'browser', 'native-browser']),
         )
         for kind, job, key, value in mutations:

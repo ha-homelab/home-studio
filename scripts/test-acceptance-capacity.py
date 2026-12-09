@@ -541,6 +541,90 @@ class CancelRequestTests(unittest.TestCase):
         self.assertFalse(capacity.cancel_run('owner/repo', 42, 'token', opener=broken))
 
 
+class AcquisitionDispatchTests(unittest.TestCase):
+    """A tolerated loss starts the driver that asks for the runner again."""
+
+    def lost_inventory(self):
+        lanes = capacity.required_lanes()
+        lost = macos_lane(lanes)
+        jobs = [passing_job(lane['name']) for lane in lanes if lane is not lost]
+        return lanes, jobs + [never_started(lost['name'])]
+
+    def run_main(self, jobs, argv, started=True):
+        environment = {'GITHUB_REPOSITORY': 'owner/repo', 'GITHUB_RUN_ID': '7',
+                       'GITHUB_TOKEN': 'token'}
+        output = io.StringIO()
+        with unittest.mock.patch.dict(os.environ, environment), \
+                unittest.mock.patch.object(capacity, 'fetch_jobs', return_value=jobs), \
+                unittest.mock.patch.object(capacity, 'start_acquisition',
+                                           return_value=started) as start, \
+                contextlib.redirect_stdout(output):
+            return capacity.main(argv), start, output.getvalue()
+
+    def test_a_tolerated_loss_starts_the_driver_for_this_run(self):
+        _, jobs = self.lost_inventory()
+        result, start, output = self.run_main(
+            jobs, ['--run-id', '42', '--start-acquisition', '--wait-timeout', '0'])
+        self.assertEqual(result, 0)
+        start.assert_called_once_with('owner/repo', 42, 'token', 'main')
+        self.assertIn('to request 1 lost runner(s) again', output)
+
+    def test_a_clean_run_starts_no_driver(self):
+        lanes = capacity.required_lanes()
+        result, start, _ = self.run_main(
+            [passing_job(lane['name']) for lane in lanes],
+            ['--run-id', '42', '--start-acquisition', '--wait-timeout', '0'])
+        self.assertEqual(result, 0)
+        start.assert_not_called()
+
+    def test_a_recorded_failure_starts_no_driver(self):
+        lanes = capacity.required_lanes()
+        failed = macos_lane(lanes)
+        job = passing_job(failed['name'])
+        job.update(conclusion='failure',
+                   steps=[{'name': 'Test both viewers and the 256-item planner',
+                           'conclusion': 'failure'}])
+        jobs = [passing_job(lane['name']) for lane in lanes if lane is not failed] + [job]
+        result, start, _ = self.run_main(
+            jobs, ['--run-id', '42', '--start-acquisition', '--wait-timeout', '0'])
+        self.assertEqual(result, 1)
+        start.assert_not_called()
+
+    def test_a_driver_that_cannot_be_started_is_a_warning(self):
+        _, jobs = self.lost_inventory()
+        result, _, output = self.run_main(
+            jobs, ['--run-id', '42', '--start-acquisition', '--wait-timeout', '0'],
+            started=False)
+        self.assertEqual(result, 0)
+        self.assertIn('Could not start acceptance-acquisition.yml', output)
+
+    def test_the_driver_is_never_started_without_the_flag(self):
+        _, jobs = self.lost_inventory()
+        result, start, _ = self.run_main(jobs, ['--run-id', '42', '--wait-timeout', '0'])
+        self.assertEqual(result, 0)
+        start.assert_not_called()
+
+
+class AcquisitionRequestTests(unittest.TestCase):
+    def test_dispatch_posts_the_run_to_the_driver_workflow(self):
+        seen = []
+
+        def opener(request, timeout):
+            seen.append((request.get_method(), request.full_url, json.loads(request.data)))
+            return io.BytesIO(b'')
+
+        self.assertTrue(capacity.start_acquisition('owner/repo', 42, 'token', opener=opener))
+        self.assertEqual(seen, [('POST', 'https://api.github.com/repos/owner/repo/actions/'
+                                         'workflows/acceptance-acquisition.yml/dispatches',
+                                 {'ref': 'main', 'inputs': {'run-id': '42'}})])
+
+    def test_a_refused_dispatch_is_reported_not_raised(self):
+        def broken(request, timeout):
+            raise urllib.error.HTTPError('url', 403, 'Forbidden', {}, None)
+
+        self.assertFalse(capacity.start_acquisition('owner/repo', 42, 'token', opener=broken))
+
+
 class ConfiguredLaneTests(unittest.TestCase):
     NAME = 'Safari (macos-15, installed stable observation)'
 

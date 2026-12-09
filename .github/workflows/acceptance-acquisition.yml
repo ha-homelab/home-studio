@@ -1,33 +1,33 @@
 name: Retry lost acceptance runners
 # A GitHub-hosted macOS arm64 runner is sometimes never provisioned: the lane is
 # cancelled before its first step, records no step at all, and the run keeps
-# that cancellation as its own failure even when the lane that did start passed
-# and its `Acceptance verdict` passed. The recorded case was run 48159380271,
-# where `Browser (macos-15, chromium-156.0.8078.4-pw1.64.0-desktop)` was
-# cancelled 16 minutes after it was queued. This workflow asks GitHub for that
-# same runner again by re-running the failed jobs of the same run, which repeats
-# exactly the cancelled lane, and repeats it until the lane records a result or
-# ten attempts are spent. No lane, browser pin, assertion, fixture or deadline
-# changes: the reviewed matrix runs again unchanged.
+# that cancellation as its own conclusion even when every lane that did start
+# passed and its `Acceptance verdict` passed. The recorded case was run
+# 48159380271, where `Browser (macos-15, chromium-156.0.8078.4-pw1.64.0-desktop)`
+# was cancelled 16 minutes after it was queued.
+# The `Acceptance verdict` job dispatches this workflow when it tolerated such a
+# loss, and the driver asks GitHub for that same runner again by re-running the
+# failed jobs of the same run. A run started with the repository token raises no
+# `workflow_run` event, so the verdict starts this driver explicitly instead.
+# No lane, browser pin, assertion, fixture or deadline changes: the reviewed
+# matrix runs again unchanged.
 on:
-  workflow_run:
-    workflows:
-      - Cross-platform acceptance
-    types:
-      - completed
+  workflow_dispatch:
+    inputs:
+      run-id:
+        description: Acceptance run whose lost macOS runners are requested again
+        type: string
+        required: true
 permissions:
   contents: read
-# One driver per acceptance run. Each completed attempt of that run starts
-# another check of it, so a later driver queues behind the one already asking
-# for the runner instead of cancelling it, and a second attempt cannot be
-# requested twice.
+# One driver per acceptance run. A driver already asking for the runner waits in
+# its own group instead of being cancelled, and no attempt is requested twice.
 concurrency:
-  group: acceptance-acquisition-${{ github.event.workflow_run.id }}
+  group: acceptance-acquisition-${{ inputs.run-id }}
   cancel-in-progress: false
 jobs:
   retry:
     name: Re-acquire the macOS runners this run lost
-    if: ${{ github.event.workflow_run.conclusion != 'success' }}
     runs-on: ubuntu-24.04
     # Ten attempts at the recorded queue wait plus one lane run stay inside this
     # envelope, and the script also stops on its own budget before it is spent.
@@ -42,5 +42,5 @@ jobs:
       - name: Ask GitHub for the runners this run never received
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ID: ${{ inputs.run-id }}
         run: python3 scripts/retry-acceptance-lanes.py --run-id "$RUN_ID"

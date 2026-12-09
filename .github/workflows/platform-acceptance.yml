@@ -427,7 +427,9 @@ jobs:
   # fills expanded no lane, so this verdict stays skipped with them and the slot
   # keeps the result of the run that did start. The required gate starts and
   # judges this run separately, because a cancellation here would otherwise
-  # reach the gate itself.
+  # reach the gate itself. A tolerated loss also starts the acquisition driver:
+  # this run is created with the repository token, so its completion raises no
+  # `workflow_run` event that could start one.
   acceptance:
     name: Acceptance verdict
     needs:
@@ -442,9 +444,10 @@ jobs:
     # The verdict waits up to five minutes for GitHub to finalise the lanes'
     # step results, so the job keeps room for that wait on top of its own work.
     timeout-minutes: 10
+    # Asking GitHub for a lost runner again is a dispatch of another workflow.
     permissions:
       contents: read
-      actions: read
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -453,4 +456,4 @@ jobs:
       - name: Require a recorded result from every acceptance lane
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 scripts/acceptance-capacity.py --tier "$ACCEPTANCE_TIER"
+        run: python3 scripts/acceptance-capacity.py --tier "$ACCEPTANCE_TIER" --start-acquisition --acquisition-ref main

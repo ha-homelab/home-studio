@@ -3,12 +3,18 @@
 A GitHub-hosted macOS arm64 runner is sometimes never provisioned, so a lane of
 `platform-acceptance.yml` is cancelled before its first step and the run keeps
 that cancellation as its own failure, although its `Acceptance verdict` passed.
-`acceptance-acquisition.yml` therefore watches each completed acceptance run and
-asks GitHub for the same runner again by re-running that run's failed jobs, up to
-ten attempts. These tests pin the trigger, the write permission it needs, the one
-driver per run, the attempt cap the script itself declares, and that the retry
-job keeps the reviewed matrix out of its own hands: it re-runs the recorded
-lanes, it never redefines them.
+That run is started with the repository token, and events raised by that token
+start no workflow run, so a `workflow_run` driver never fires: the verdict
+dispatches `acceptance-acquisition.yml` explicitly when it tolerated the loss.
+The driver then asks GitHub for the same runner again by re-running that run's
+failed jobs, up to ten attempts.
+
+These tests pin the dispatch trigger and its input, the write permission the
+driver needs, one driver per run, the attempt cap the script itself declares,
+and both sides of the handover: the verdict must request the driver and the
+driver must call the script with the run it was given. The retry job keeps the
+reviewed matrix out of its own hands: it re-runs the recorded lanes, it never
+redefines them.
 """
 
 import ast
@@ -24,11 +30,9 @@ WORKFLOWS = ROOT / '.github/workflows'
 ACCEPTANCE = 'platform-acceptance.yml'
 RETRY = 'acceptance-acquisition.yml'
 SCRIPT = 'retry-acceptance-lanes.py'
+VERDICT = 'acceptance-capacity.py'
 SHA_PIN = re.compile(r'\A[^@\s]+@[0-9a-f]{40}\Z')
 CHECKOUT = re.compile(r'\Aactions/checkout@[0-9a-f]{40}\Z')
-# The workflow-run title of the workflow it watches: GitHub matches this name
-# exactly, so a rename of that workflow must move this trigger with it.
-WATCHED = 'Cross-platform acceptance'
 
 
 def workflow(name):
@@ -43,6 +47,12 @@ def retry_job():
 
 def step_commands(job):
     return [step for step in job['steps'] if 'run' in step]
+
+
+def verdict_commands():
+    """Every command of the acceptance verdict job that judges the matrix."""
+    job = workflow(ACCEPTANCE)['jobs']['acceptance']
+    return [step for step in job['steps'] if VERDICT in step.get('run', '')]
 
 
 def script_defaults(option):
@@ -77,26 +87,25 @@ def script_defaults(option):
 
 
 class TriggerTests(unittest.TestCase):
-    def test_the_driver_reacts_to_a_completed_acceptance_run_only(self):
+    def test_the_driver_is_dispatched_and_never_reacts_to_another_event(self):
         document = workflow(RETRY)
-        self.assertEqual(set(document['on']), {'workflow_run'})
-        self.assertEqual(document['on']['workflow_run'],
-                         {'workflows': [WATCHED], 'types': ['completed']})
-        for trigger in ('pull_request', 'pull_request_target', 'push', 'schedule',
-                        'workflow_dispatch', 'workflow_call'):
-            self.assertNotIn(trigger, document['on'])
+        self.assertEqual(set(document['on']), {'workflow_dispatch'})
+        for trigger in ('workflow_run', 'pull_request', 'pull_request_target', 'push',
+                        'schedule', 'workflow_call'):
+            with self.subTest(trigger=trigger):
+                self.assertNotIn(trigger, document['on'])
 
-    def test_the_watched_name_is_the_acceptance_workflow_name(self):
-        self.assertEqual(workflow(ACCEPTANCE)['name'], WATCHED)
-
-    def test_a_successful_run_is_never_retried(self):
-        self.assertEqual(retry_job()['if'],
-                         "${{ github.event.workflow_run.conclusion != 'success' }}")
+    def test_the_dispatch_names_the_acceptance_run_it_retries(self):
+        inputs = workflow(RETRY)['on']['workflow_dispatch']['inputs']
+        self.assertEqual(list(inputs), ['run-id'])
+        self.assertEqual(inputs['run-id']['required'], 'true')
+        self.assertEqual(inputs['run-id']['type'], 'string')
+        self.assertIn('Acceptance run', inputs['run-id']['description'])
 
     def test_one_driver_per_run_waits_instead_of_cancelling(self):
         document = workflow(RETRY)
         self.assertEqual(document['concurrency'],
-                         {'group': 'acceptance-acquisition-${{ github.event.workflow_run.id }}',
+                         {'group': 'acceptance-acquisition-${{ inputs.run-id }}',
                           'cancel-in-progress': 'false'})
 
 
@@ -128,20 +137,20 @@ class AttemptTests(unittest.TestCase):
 
     def test_the_job_has_no_matrix_or_called_acceptance_workflow(self):
         job = retry_job()
-        for key in ('strategy', 'uses', 'needs', 'continue-on-error'):
+        for key in ('strategy', 'uses', 'needs', 'continue-on-error', 'if'):
             self.assertNotIn(key, job)
         references = [step.get('uses', '') for step in job['steps']]
         self.assertFalse(any('platform-acceptance' in reference for reference in references))
 
 
 class CommandTests(unittest.TestCase):
-    def test_the_step_asks_for_the_run_that_lost_its_runner(self):
+    def test_the_step_asks_for_the_run_it_was_dispatched_for(self):
         commands = step_commands(retry_job())
         self.assertEqual(len(commands), 1)
         step = commands[0]
         self.assertEqual(step['env'],
                          {'GITHUB_TOKEN': '${{ github.token }}',
-                          'RUN_ID': '${{ github.event.workflow_run.id }}'})
+                          'RUN_ID': '${{ inputs.run-id }}'})
         self.assertEqual(step['run'],
                          'python3 scripts/retry-acceptance-lanes.py --run-id "$RUN_ID"')
         self.assertNotIn('if', step)
@@ -159,6 +168,28 @@ class CommandTests(unittest.TestCase):
             if reference:
                 with self.subTest(reference=reference):
                     self.assertRegex(reference, SHA_PIN)
+
+
+class HandoverTests(unittest.TestCase):
+    """The verdict requests this driver, and the driver retries that verdict's run."""
+
+    def test_the_acceptance_verdict_requests_the_driver(self):
+        commands = verdict_commands()
+        self.assertEqual(len(commands), 1, commands)
+        command = commands[0]['run']
+        self.assertTrue(command.startswith('python3 scripts/' + VERDICT), command)
+        self.assertIn('--start-acquisition', command)
+        self.assertIn('--acquisition-ref main', command)
+
+    def test_the_verdict_dispatch_dispatches_this_workflow_by_name(self):
+        source = (SCRIPTS / VERDICT).read_text(encoding='utf-8')
+        self.assertIn(RETRY, source)
+
+    def test_the_verdict_keeps_the_token_the_dispatch_needs(self):
+        commands = verdict_commands()
+        self.assertEqual(commands[0]['env'], {'GITHUB_TOKEN': '${{ github.token }}'})
+        job = workflow(ACCEPTANCE)['jobs']['acceptance']
+        self.assertEqual(job['permissions'], {'contents': 'read', 'actions': 'write'})
 
 
 if __name__ == '__main__':
