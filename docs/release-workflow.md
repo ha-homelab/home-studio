@@ -155,6 +155,12 @@ python3 scripts/release.py stable --rc v1.2.3-rc.1
 The stable job publishes without a reviewer approval. The publisher verifies the
 RC's successful run/attempt, default branch ancestry, Release gate, immutable
 evidence and every payload checksum.
+
+The three release scripts come from `victron-venus/venus-os-ci-toolkit`, and this
+check is a local change. A render from a toolkit revision without it restores the
+reviewer check, and stable publication then fails, because the `release`
+environment has no required reviewers. The change must land in the toolkit first.
+`.github/toolkit-adoptions.json` records the divergence under `local_divergences`.
 Stable `vX.Y.Z` copies the tested RC bytes without rebuilding. No override or
 force-tag option exists. Expired/missing evidence requires a new RC. A partial
 upload remains an unpublished draft; inspect it before any manual recovery.
