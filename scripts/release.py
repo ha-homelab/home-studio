@@ -189,7 +189,7 @@ def dispatch(args: argparse.Namespace, config: dict) -> None:
         f"Track: https://github.com/{repo}/actions/workflows/release-pipeline.yml"
     )
     if args.command == "stable":
-        print("The stable job promotes the named RC through the release environment.")
+        print("The stable job waits for the release environment's required reviewer.")
 
 
 def arguments() -> argparse.Namespace:
@@ -272,10 +272,8 @@ def downloaded_entries(source: Path) -> list[Path]:
     return [*direct, *(path for _, path in chosen.values())]
 
 
-def collect_assets() -> None:
-    """Flatten downloaded CI artifacts using only fixed repository directories."""
-    source = ROOT / ".release-download"
-    destination = ROOT / ".release-assets"
+def require_asset_directories(source: Path, destination: Path) -> None:
+    """Refuse symlinked roots and a run whose downloads never happened."""
     if source.is_symlink() or destination.is_symlink():
         raise ValueError(
             "Artifact directories must be real directories inside the checkout"
@@ -285,14 +283,25 @@ def collect_assets() -> None:
             "No build artifacts were downloaded for this run; the uploads expired "
             "or never happened, so re-run all jobs"
         )
+
+
+def entry_asset_files(entry: Path) -> list[Path]:
+    """List the regular files of one downloaded artifact entry."""
+    files = []
+    for file in entry.rglob("*") if entry.is_dir() else (entry,):
+        if file.is_symlink():
+            raise ValueError(f"Symlink asset: {file}")
+        if file.is_file():
+            files.append(file)
+    return files
+
+
+def collect_asset_files(source: Path) -> list[Path]:
+    """List regular downloaded assets, refusing symlinks and duplicate names."""
     files = []
     seen = set()
     for entry in downloaded_entries(source):
-        for file in entry.rglob("*") if entry.is_dir() else (entry,):
-            if file.is_symlink():
-                raise ValueError(f"Symlink asset: {file}")
-            if not file.is_file():
-                continue
+        for file in entry_asset_files(entry):
             if file.name.casefold() in seen:
                 raise ValueError(
                     f"Duplicate asset basename across platforms: {file.name}"
@@ -301,13 +310,22 @@ def collect_assets() -> None:
             files.append(file)
     if not files:
         raise ValueError("No build assets were downloaded")
+    return files
+
+
+def collect_assets() -> None:
+    """Flatten downloaded CI artifacts using only fixed repository directories."""
+    source = ROOT / ".release-download"
+    destination = ROOT / ".release-assets"
+    require_asset_directories(source, destination)
+    files = collect_asset_files(source)
     destination.mkdir(exist_ok=False)
     for file in files:
         shutil.copyfile(file, destination / file.name)
 
 
 def doctor(config: dict) -> None:
-    """Report the release environment used by stable publication."""
+    """Report the release environment and whether it asks for a manual approval."""
     repo = repository(config)
     if config.get("mode") == "validation-only":
         print(
@@ -323,7 +341,7 @@ def doctor(config: dict) -> None:
         return
     environment = gh_json("api", f"repos/{repo}/environments/release")
     if environment.get("name") != "release":
-        raise ValueError("The 'release' environment is missing")
+        raise ValueError("The release environment is missing before stable publication")
     reviewers = [
         rule
         for rule in environment.get("protection_rules", [])
@@ -335,6 +353,7 @@ def doctor(config: dict) -> None:
                 "repository": repo,
                 "release_environment": environment["html_url"],
                 "reviewers_configured": bool(reviewers),
+                "manual_approval_required": bool(reviewers),
             },
             indent=2,
         )
