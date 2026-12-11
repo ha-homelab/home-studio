@@ -7,7 +7,8 @@
   "validation_workflows": [
     "package.yml",
     "codeql.yml",
-    "documentation.yml"
+    "documentation.yml",
+    "toolkit-drift.yml"
   ],
   "artifact_pattern": "release-assets*",
   "local_checks": [
@@ -26,7 +27,7 @@
   "release_notes": "CHANGELOG.md",
   "single_entry_ci": true,
   "fuzzing": {
-    "toolkit_ref": "3807731e436820adb0ea705d3e5d741012d60046"
+    "toolkit_ref": "28ff8fea84401c9b85446eafa3332af1b6d4f7db"
   },
   "versioning": {
     "schema": 1,
@@ -61,12 +62,12 @@
         "value": "package"
       }
     ],
-    "toolkit_revision": "a5ed5f58be8ff3c3e43fc69254f0bd1e6b40e182",
+    "toolkit_revision": "28ff8fea84401c9b85446eafa3332af1b6d4f7db",
     "required_build_receipts": [
       "release-inputs-public-source.json"
     ]
   },
-  "toolkit_revision": "a5ed5f58be8ff3c3e43fc69254f0bd1e6b40e182",
+  "toolkit_revision": "28ff8fea84401c9b85446eafa3332af1b6d4f7db",
   "closed_build": {
     "workflow": "closed-build.yml",
     "environment": "closed-build",

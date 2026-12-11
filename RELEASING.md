@@ -109,22 +109,23 @@ Before requesting stable, the maintainer must:
   tested RC tag, source SHA, results and limitations in the PR or linked issue.
 - Confirm the original RC run succeeded and that no unresolved release blocker
   applies. Changing a binary after acceptance invalidates that acceptance.
-- Request the exact RC's stable promotion with its tag. Publish user-facing
-  notes alongside the generated provenance without replacing any payload or
-  manifest.
+- Request the exact RC's stable promotion and approve the pending release job.
+  Publish user-facing notes alongside the generated provenance without replacing
+  any payload or manifest.
 
-The current application adapter promotes through the `release` environment
-without a reviewer rule, so a stable request starts at once. The publisher still
-checks the accepted RC, the Release gate, the immutable evidence and every
-payload checksum before it writes the tag. Human acceptance, release notes and
-the decision to request stable remain maintainer responsibilities, not inferred
-CI results.
+The current application adapter uses the `release` environment's required reviewer
+on public repositories, where that capability is available without a paid private
+repository security plan. A single maintainer may request and approve a release;
+this is not an independently enforced two-person review policy. Administrative
+bypass allowed by the owner's GitHub environment policy is separate from the CLI
+and does not disable the publisher's provenance checks. Human acceptance
+and release-note quality remain maintainer responsibilities, not inferred CI results.
 
 ## Publication and deployment
 
 Candidate publication is initially disabled. The maintainer enables
-`RELEASE_CHANNELS_ENABLED=true` only after the workflows pass and legacy
-deployment hooks have been migrated. Until then automatic
+`RELEASE_CHANNELS_ENABLED=true` only after the workflows pass, release approval is
+configured and legacy deployment hooks have been migrated. Until then automatic
 builds retain Actions artifacts and manual beta/RC/stable publication fails closed.
 
 GitHub release publication, registry/package import and production deployment are
