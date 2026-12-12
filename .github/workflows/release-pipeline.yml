@@ -52,7 +52,6 @@ permissions:
 concurrency:
   group: release-${{ github.repository }}
   cancel-in-progress: false
-  queue: max
 jobs:
   closed_request:
     runs-on: ubuntu-24.04
