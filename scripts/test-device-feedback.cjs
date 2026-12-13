@@ -197,7 +197,18 @@ const initialStates={
    return {lag:Math.hypot(box.x+box.width/2-stage.x-Number(element.dataset.qaTargetX),box.y+box.height/2-stage.y-Number(element.dataset.qaTargetY)),count:window.floorplan.renderCount};
   });
   assert.ok(motion.lag<=24.1,'a large camera move leaves at most 24px of marker lag');
-  await page.waitForTimeout(420);
+  // Damping stops on the first animation frame after its 320 ms deadline, so a
+  // fixed pause leaves only a 100 ms margin for a slow frame. Wait for the
+  // settled position with a bound instead.
+  try{await view.waitForFunction(id=>{
+   const element=document.querySelector(`[data-home-item="${id}"]`);
+   if(!element)return false;
+   const stage=document.querySelector('#homeStage').getBoundingClientRect(),box=element.getBoundingClientRect();
+   const x=box.x+box.width/2-stage.x-Number(element.dataset.qaTargetX);
+   const y=box.y+box.height/2-stage.y-Number(element.dataset.qaTargetY);
+   return Number.isFinite(x)&&Number.isFinite(y)&&Math.hypot(x,y)<.1;
+  },'standing_fan',{polling:50,timeout:5000});}
+  catch(error){await failureDiagnostics({marker:'the standing fan marker did not settle within five seconds'});throw error;}
   const settled=await marker('standing_fan').evaluate(element=>{
    const stage=document.querySelector('#homeStage').getBoundingClientRect(),box=element.getBoundingClientRect(),x=box.x+box.width/2,y=box.y+box.height/2;
    return {lag:Math.hypot(x-stage.x-Number(element.dataset.qaTargetX),y-stage.y-Number(element.dataset.qaTargetY)),hit:element.contains(document.elementFromPoint(x,y)),count:window.floorplan.renderCount};
