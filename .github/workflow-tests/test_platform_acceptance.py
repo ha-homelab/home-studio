@@ -239,7 +239,7 @@ class PlatformAcceptanceTests(unittest.TestCase):
         for name in ('name', 'path'):
             self.assertEqual(action['inputs'][name]['required'], 'true')
         self.assertEqual(action['inputs']['if-no-files-found']['default'], 'error')
-        self.assertEqual(action['inputs']['retention-days']['default'], '14')
+        self.assertEqual(action['inputs']['retention-days']['default'], '90')
         steps = action['runs']['steps']
         self.assertEqual(len(steps), 3)
         primary, warning, fallback = steps
