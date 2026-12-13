@@ -67,6 +67,20 @@ def acceptance_capacity():
     return module
 
 
+def retention_days():
+    """The artifact retention each acceptance workflow declares."""
+    declared = {}
+    for name in ('platform-acceptance.yml', 'safari-macos15-observation.yml'):
+        values = set()
+        for job in workflow(name)['jobs'].values():
+            for step in job.get('steps') or []:
+                retention = (step.get('with') or {}).get('retention-days')
+                if retention is not None:
+                    values.add(retention)
+        declared[name] = values
+    return declared
+
+
 def gate_runs(document, script):
     """Every `run:` line of `package.yml` that calls one acceptance script."""
     return [step['run'] for job in document['jobs'].values()
@@ -117,6 +131,21 @@ class AcceptanceDocumentationTests(unittest.TestCase):
         text = documented()
         for phrase in (f'waits up to {spelled(wait // 60)} minutes',
                        f'the {spelled(wait // 60)}-minute budget'):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
+
+    def test_documented_artifact_retention_matches_the_workflows(self):
+        declared = retention_days()
+        for name, values in declared.items():
+            with self.subTest(workflow=name):
+                self.assertEqual(len(values), 1, f'{name} retention values: {sorted(values)}')
+        days = {value for values in declared.values() for value in values}
+        self.assertEqual(len(days), 1, f'the workflows disagree on artifact retention: {sorted(days)}')
+        days = days.pop()
+        self.assertTrue(days.isdigit(), f'retention is not a day count: {days!r}')
+        text = documented()
+        for phrase in (f'artifact for {days} days',
+                       f'keeps it for {days} days'):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, text)
 
