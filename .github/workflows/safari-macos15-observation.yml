@@ -55,7 +55,7 @@ jobs:
           name: safari-${{ inputs.runner || 'macos-15' }}-${{ inputs.canvas_diagnostic && 'canvas-diagnostic' || 'observation' }}
           path: acceptance-artifacts/safari/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 90
 
   # A runner that is never provisioned reports cancelled before any step runs.
   # This verdict requires a recorded observation, so a lost runner fails the
