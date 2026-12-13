@@ -156,11 +156,20 @@ const initialStates={
 
   const first=await view.evaluate(()=>window.__deviceFeedback());
   assert.deepEqual(Object.values(first.rotors).map(rotors=>rotors.length),[1,1,1,0,0],'three fan models have independent rotors');
-  await page.waitForTimeout(350);
-  const second=await view.evaluate(()=>window.__deviceFeedback());
-  for(const id of models.slice(0,3)){
-   if(first.reducedRenderer)assert.equal(second.rotors[id][0].angle,first.rotors[id][0].angle,'software rendering keeps the 3D scene idle');
-   else assert.notEqual(second.rotors[id][0].angle,first.rotors[id][0].angle,'hardware rendering animates the real rotor');
+  // The viewer stretches rotor updates to 500 ms on slow frames, so a fixed
+  // pause races a slow software renderer that still reports hardware capacity.
+  // Wait for a real angle change with a bound instead.
+  const started=models.slice(0,3).map(id=>({id,angle:first.rotors[id][0].angle}));
+  if(first.reducedRenderer){
+   await page.waitForTimeout(350);
+   const idle=await view.evaluate(()=>window.__deviceFeedback());
+   for(const id of models.slice(0,3))assert.equal(idle.rotors[id][0].angle,first.rotors[id][0].angle,'software rendering keeps the 3D scene idle');
+  }else{
+   try{await view.waitForFunction(start=>{const rotors=window.__deviceFeedback().rotors;
+    return start.every(({id,angle})=>rotors[id]?.[0]?.angle!==angle);},started,{polling:50,timeout:5000});}
+   catch(error){await failureDiagnostics({rotors:'no rotor turned within five seconds',started});throw error;}
+   const moved=await view.evaluate(()=>window.__deviceFeedback());
+   for(const id of models.slice(0,3))assert.notEqual(moved.rotors[id][0].angle,first.rotors[id][0].angle,'hardware rendering animates the real rotor');
   }
   if(first.reducedRenderer){const count=await settle();await page.waitForTimeout(200);assert.equal(await view.evaluate(()=>window.floorplan.renderCount),count,'CSS airflow and fan badges do not redraw WebGL');}
 

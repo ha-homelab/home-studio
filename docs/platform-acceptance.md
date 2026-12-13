@@ -611,9 +611,11 @@ does not qualify the hosted Safari 27.2 combination.
 acceptance on `macos-15`, running weekly and on manual dispatch. It is separate
 from PR/release qualification, reports real failures without suppressing them,
 and preserves the normal browser diagnostics. It does not open issues
-automatically. A recovery claim requires the complete observation and visible
-3D geometry in the retained presentation evidence; the internal case status
-alone is insufficient.
+automatically. Its Safari job uploads the `safari-<runner>-observation` or
+`safari-<runner>-canvas-diagnostic` artifact on every run, failed or not, and
+keeps it for 90 days, like the other browser jobs. A recovery claim requires
+the complete observation and visible 3D geometry in the retained presentation
+evidence; the internal case status alone is insufficient.
 
 Every browser job uploads a distinct `acceptance-<OS>-<target>` artifact for
 90 days, including failed test runs. Playwright artifacts separate the small
