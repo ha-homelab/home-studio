@@ -616,7 +616,7 @@ automatically. A recovery claim requires the complete observation and visible
 alone is insufficient.
 
 Every browser job uploads a distinct `acceptance-<OS>-<target>` artifact for
-14 days, including failed test runs. Playwright artifacts separate the small
+90 days, including failed test runs. Playwright artifacts separate the small
 viewer, large viewer, and planner; they also retain the installed toolchain
 metadata and any historical Chrome receipt. Native artifacts identify the
 product, pinned release where applicable, and browser session. JSON evidence

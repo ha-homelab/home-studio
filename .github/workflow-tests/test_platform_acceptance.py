@@ -312,7 +312,7 @@ class PlatformAcceptanceTests(unittest.TestCase):
                 self.assertIs(uploads[0], job['steps'][-1])
                 self.assertEqual(uploads[0]['if'], '${{ always() }}')
                 self.assertEqual(uploads[0]['with'], {'name': artifact, 'path': path,
-                                                     'if-no-files-found': 'error', 'retention-days': '14'})
+                                                     'if-no-files-found': 'error', 'retention-days': '90'})
         rows = inventory()
         names = [f"acceptance-{row['os']}-{row['id']}" for group in rows.values() for row in group['include']]
         names.append('acceptance-macos-15-safari')
@@ -1258,7 +1258,7 @@ class PlatformAcceptanceTests(unittest.TestCase):
                 upload = next(step for step in jobs[name]['steps'] if step.get('uses') == './.github/actions/upload-acceptance-artifact')
                 self.assertEqual(upload['if'], '${{ always() }}')
                 self.assertEqual(upload['with']['if-no-files-found'], 'error')
-                self.assertEqual(upload['with']['retention-days'], '14')
+                self.assertEqual(upload['with']['retention-days'], '90')
                 if name != 'safari':
                     self.assertIn('${{ matrix.os }}', upload['with']['name'])
                     self.assertIn('${{ matrix.id }}', upload['with']['name'])

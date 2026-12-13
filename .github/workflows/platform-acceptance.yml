@@ -299,7 +299,7 @@ jobs:
           name: acceptance-${{ matrix.os }}-${{ matrix.id }}
           path: acceptance-artifacts/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 90
 
   native-browser:
     name: Native browser (${{ matrix.os }}, ${{ matrix.id }})
@@ -380,7 +380,7 @@ jobs:
           name: acceptance-${{ matrix.os }}-${{ matrix.id }}
           path: ${{ env.NATIVE_BROWSER_DIAGNOSTICS_DIR }}
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 90
 
   safari:
     name: Safari (macos-15, installed stable)
@@ -417,7 +417,7 @@ jobs:
           name: acceptance-macos-15-safari
           path: acceptance-artifacts/safari/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 90
 
   # The lanes above tolerate a job result so a runner that is never provisioned
   # cannot make this run red on its own. This verdict is the blocking result for
