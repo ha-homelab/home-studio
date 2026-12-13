@@ -12,7 +12,7 @@ inputs:
     default: error
   retention-days:
     description: Preserve the caller's retention period.
-    default: '14'
+    default: '90'
 runs:
   using: composite
   steps:
