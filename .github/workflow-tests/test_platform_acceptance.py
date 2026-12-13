@@ -1205,7 +1205,7 @@ class PlatformAcceptanceTests(unittest.TestCase):
         self.assertEqual(upload['with']['name'], "safari-${{ inputs.runner || 'macos-15' }}-${{ inputs.canvas_diagnostic && 'canvas-diagnostic' || 'observation' }}")
         self.assertEqual(upload['with']['path'], 'acceptance-artifacts/safari/')
         self.assertEqual(upload['with']['if-no-files-found'], 'error')
-        self.assertEqual(upload['with']['retention-days'], '14')
+        self.assertEqual(upload['with']['retention-days'], '90')
 
     def test_observation_verdict_rejects_a_weakened_lane_rule(self):
         observation = workflow('safari-macos15-observation.yml')
