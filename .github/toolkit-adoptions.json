@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "toolkit_repository": "victron-venus/venus-os-ci-toolkit",
-  "baseline_toolkit_revision": "4ca9fd7be6ebb96a1dc3f5a26e1e6f0f325b612f",
+  "baseline_toolkit_revision": "ac435cf0038e3f886abe660ec34c8d769ce0d505",
   "adoptions": [
     {
-      "toolkit_revision": "4ca9fd7be6ebb96a1dc3f5a26e1e6f0f325b612f",
+      "toolkit_revision": "ac435cf0038e3f886abe660ec34c8d769ce0d505",
       "pull_request": 228,
       "description": "Apply only the paginated GitHub jobs request-size change and its contract tests; retain unrelated release-engine implementation.",
       "files": [
@@ -13,7 +13,7 @@
       ]
     },
     {
-      "toolkit_revision": "4ca9fd7be6ebb96a1dc3f5a26e1e6f0f325b612f",
+      "toolkit_revision": "ac435cf0038e3f886abe660ec34c8d769ce0d505",
       "pull_request": 229,
       "description": "Render the canonical closed release extension and copy its bounded runtime closure, including stable promotion receipts and the qualified GitHub CLI. This supersedes the earlier partial release_control.py adoption.",
       "base_consumer_commit": "0d65332ea165b04a11b6ead457b7892548f00c5d",
@@ -69,7 +69,7 @@
       ]
     },
     {
-      "toolkit_revision": "4ca9fd7be6ebb96a1dc3f5a26e1e6f0f325b612f",
+      "toolkit_revision": "ac435cf0038e3f886abe660ec34c8d769ce0d505",
       "pull_request": 230,
       "description": "Adopt canonical nightly-tag support and bind stable promotion receipts to the successful publisher job time window; preserve the previously adopted runtime closure and workflow bytes.",
       "base_consumer_commit": "f224ea792364cc1ce6704cacb402bdb9b711c260",
@@ -119,7 +119,7 @@
       ]
     },
     {
-      "toolkit_revision": "4ca9fd7be6ebb96a1dc3f5a26e1e6f0f325b612f",
+      "toolkit_revision": "ac435cf0038e3f886abe660ec34c8d769ce0d505",
       "pull_request": 231,
       "description": "Forward exactly eight named environment secrets to each closed worker call and retain the required child declarations. No inherited secrets or unrelated workflow changes.",
       "base_consumer_commit": "ec810f989d58394f3cf292e2804fb67bb9845bd9",
