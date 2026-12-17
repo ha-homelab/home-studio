@@ -27,7 +27,7 @@
   "release_notes": "CHANGELOG.md",
   "single_entry_ci": true,
   "fuzzing": {
-    "toolkit_ref": "8b4c4f833d000c53f00ab426e598672c2fab339a"
+    "toolkit_ref": "d1dcd6a948c6965481a57a4790cb3188f0465e75"
   },
   "versioning": {
     "schema": 1,
