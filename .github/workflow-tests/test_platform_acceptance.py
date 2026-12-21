@@ -399,17 +399,64 @@ class PlatformAcceptanceTests(unittest.TestCase):
                  if 'test-i18n-browser.cjs' in step.get('run', '')]
         self.assertEqual(calls, [('i18n', 'node scripts/test-i18n-browser.cjs')])
 
+    def quality_gate(self, results):
+        """Run the rendered gate the way the workflow runs it.
+
+        The gate's contract is what it decides about a results table, so the table
+        is handed to the script instead of the script being searched for a
+        sentence: a refactor that keeps the decision and moves the text is not a
+        regression, and a decision that changes is caught.
+        """
+        gate = next(step['run'] for step in workflow('quality-gate.yml')['jobs']['gate']['steps']
+                    if step.get('name') == 'Require every validation workflow')
+        return subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', gate],
+                              env={**os.environ, 'RESULTS': json.dumps(results)},
+                              capture_output=True, text=True)
+
+    def quality_gate_results(self, scope_outputs=None):
+        """The results table the gate receives, built from the jobs it waits on."""
+        jobs = workflow('quality-gate.yml')['jobs']
+        needs = jobs['gate']['needs']
+        self.assertEqual(set(needs), set(jobs) - {'gate'}, needs)
+        results = {name: {'result': 'success'} for name in needs}
+        results['scope']['outputs'] = {'run': 'true'} if scope_outputs is None else scope_outputs
+        return results
+
     def test_i18n_has_one_required_fresh_runner_and_unchanged_command(self):
         self.assert_isolated_i18n(workflow('package.yml'))
         quality = workflow('quality-gate.yml')['jobs']
         self.assertEqual(quality['check-0']['uses'], './.github/workflows/package.yml')
         self.assertNotIn('continue-on-error', quality['check-0'])
         self.assertIn('check-0', quality['gate']['needs'])
-        gate = next(step['run'] for step in quality['gate']['steps']
-                    if step.get('name') == 'Require every validation workflow')
-        self.assertIn("'check-0'", gate)
-        self.assertIn("if value['result'] != wanted:", gate)
-        self.assertIn("raise SystemExit(f'Validation did not pass: {failed}')", gate)
+        passed = self.quality_gate(self.quality_gate_results())
+        self.assertEqual(passed.returncode, 0, passed.stderr)
+        self.assertIn('All validation workflows passed.', passed.stdout)
+        failed = self.quality_gate_results()
+        failed['check-0']['result'] = 'failure'
+        refused = self.quality_gate(failed)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("Validation did not pass: {'check-0':", refused.stderr)
+        # A validator a failed prerequisite skipped is counted against that
+        # prerequisite, never against itself.
+        starved = self.quality_gate_results()
+        starved['workflow-contracts']['result'] = 'failure'
+        starved['check-0']['result'] = 'skipped'
+        not_started = self.quality_gate(starved)
+        self.assertNotEqual(not_started.returncode, 0)
+        self.assertIn("never started behind a prerequisite that did not succeed: "
+                      "{'check-0': 'workflow-contracts'}", not_started.stderr)
+        # Documentation-only changes may skip the build checks, and only those.
+        documentation = self.quality_gate_results({'run': 'false', 'reason': 'documentation-only'})
+        for name in ('check-0', 'check-3', 'release-contracts'):
+            documentation[name]['result'] = 'skipped'
+        skipped = self.quality_gate(documentation)
+        self.assertEqual(skipped.returncode, 0, skipped.stderr)
+        self.assertIn('Documentation-only: required checks passed; build checks skipped.', skipped.stdout)
+        unauthorized = self.quality_gate_results()
+        unauthorized['release-contracts']['result'] = 'skipped'
+        unexplained = self.quality_gate(unauthorized)
+        self.assertNotEqual(unexplained.returncode, 0)
+        self.assertIn("Validation did not pass: {'release-contracts':", unexplained.stderr)
 
     def test_i18n_contract_rejects_skips_retries_weaker_commands_and_duplicate_execution(self):
         original = workflow('package.yml')
