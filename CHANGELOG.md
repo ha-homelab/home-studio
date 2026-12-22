@@ -1,5 +1,72 @@
 # Changelog
 
+## [1.5.1] - Unreleased
+
+### Changed
+
+- ci: render the toolkit pin at 15f3990e (#264)
+- ci: render the toolkit pin at d6d58413 (#263)
+- ci: render the toolkit pin at 9b25982f (#262)
+- ci: render the toolkit pin at e85d150a (#260)
+- chore(deps): update github actions and reusable workflows (#257)
+- chore(deps): update application dependencies (#256)
+- ci: render the toolkit pin at cb4d137b (#255)
+- ci: render the toolkit pin at f54b96a9 (#254)
+- ci: render the toolkit pin at 16fa162d (#253)
+- ci: render the toolkit pin at 938ad185 (#252)
+- chore: stop an ignore wildcard from hiding real documents (#251)
+- ci: render the toolkit pin at fb307909 (#250)
+- ci: render the toolkit pin at ef16a77c (#249)
+- ci: render the toolkit pin at 9a977edb (#248)
+- ci: render the toolkit pin at 519b64d2 (#247)
+- ci: render the toolkit pin at 4f9519d2 (#246)
+- ci: render the toolkit pin at 193c1c98 (#245)
+- ci: render the toolkit pin at 5dbab6f5 (#244)
+- chore(deps): update application dependencies (#243)
+- ci: render the toolkit pin at 83e3e723 (#241)
+- ci: render the toolkit pin at 6340be59 (#240)
+- ci: render at toolkit 89b4bf4a (#239)
+- chore(deps): update github actions and reusable workflows (#237)
+- chore(deps): update github actions and reusable workflows (#236)
+- chore(deps): update github actions and reusable workflows (#235)
+- ci: render at toolkit 4ca9fd7b (six-tier runner ladder) (#234)
+- ci: re-vendor onto the 955981c5 toolkit and its bundles (#233)
+- ci: re-vendor onto the f4e4630b toolkit and its bundles (#232)
+- chore(deps): update application dependencies (#231)
+- ci: record the toolkit revision the workflows run (#230)
+- chore(deps): update github actions and reusable workflows (#229)
+- ci(sonar): add .sonarcloud.properties for the duplication ceiling (#228)
+- Wait for the marker to settle instead of a fixed pause (#227)
+- Document the Safari observation artifact retention (#226)
+- ci(acceptance): default the artifact upload to 90 days (#225)
+- ci(acceptance): keep Safari observation artifacts for 90 days (#224)
+- ci(acceptance): keep browser artifacts for 90 days (#223)
+- chore(deps): update github actions and reusable workflows (#222)
+- chore(ci): move the toolkit pin to 4978df4 (#221)
+- chore(ci): render the release tooling from the current toolkit revision (#220)
+- chore(deps): update application dependencies (#212)
+- ci: move the vendored toolkit files to the current revision (#219)
+- ci: align the remaining toolkit callers with the recorded revision (#218)
+- ci: declare the single-entry release queue and re-render the toolkit (#217)
+- chore(ci): retarget local workflow toolkit pins to current revision (#216)
+- ci: declare the single-entry release queue and re-render the toolkit (#215)
+- ci: declare the single-entry release queue and re-render the toolkit (#214)
+- chore(ci): sync the generated workflows to the current toolkit (#213)
+- chore(ci): pin the v0.1.18 toolkit revision and re-render (#211)
+- chore(ci): pin the released toolkit revision and add the vendored drift check (#210)
+- chore(deps): update github actions and reusable workflows (#209)
+- chore(deps): update github actions and reusable workflows (#208)
+- docs(release): record the reviewer-gate divergence from the toolkit (#207)
+- release: publish stable without a reviewer approval (#206)
+
+### Upgrade
+
+TODO(release-owner)
+
+### Security
+
+TODO(release-owner)
+
 ## [Unreleased]
 
 ### Added
